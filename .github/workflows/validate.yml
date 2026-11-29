@@ -37,18 +37,21 @@ jobs:
           python-version: '3.13'
       - name: Prepare an isolated Home Assistant config directory
         run: |
+          python -m pip install --disable-pip-version-check websocket-client
           mkdir -p .ha-config/custom_components
           printf 'default_config:\n' > .ha-config/configuration.yaml
           cp -R custom_components/household_maintenance .ha-config/custom_components/
+      - name: Seed a non-empty version 1 task store to prove migration
+        run: python scripts/verify_ha_runtime.py --seed-v1-store
+        env:
+          HA_CONFIG: ${{ github.workspace }}/.ha-config
       - name: Start disposable Home Assistant Core
         run: |
           docker run -d --name household-maintenance-ci -p 8123:8123 \
             -v "$PWD/.ha-config:/config" \
             ghcr.io/home-assistant/home-assistant:2024.7.4
-      - name: Exercise authenticated WebSocket CRUD and Store persistence
-        run: |
-          python -m pip install --disable-pip-version-check websocket-client
-          python scripts/verify_ha_runtime.py
+      - name: Exercise v2 WebSocket contract, permissions, migration and persistence
+        run: python scripts/verify_ha_runtime.py
         env:
           HA_CONFIG: ${{ github.workspace }}/.ha-config
           HA_CONTAINER: household-maintenance-ci
