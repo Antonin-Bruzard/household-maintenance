@@ -87,6 +87,21 @@ class BumpVersionTest(unittest.TestCase):
         self.assertIn("must be clean", result.stderr)
         self.assertFalse((self.root / CHANGELOG).exists())
 
+    def test_ignored_python_artifacts_do_not_block_bump(self):
+        ignore_rules = (SCRIPT.parents[1] / ".gitignore").read_bytes()
+        (self.root / ".gitignore").write_bytes(ignore_rules)
+        self.git("add", ".gitignore")
+        self.commit("chore: ignore Python cache files")
+        cache_dir = self.manifest.parent / "__pycache__"
+        cache_dir.mkdir()
+        (cache_dir / "cache-entry").touch()
+        (self.root / "standalone.pyc").touch()
+
+        result = self.bump("patch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Bumped 1.2.3 to 1.2.4.", result.stdout)
+        self.assertIn("## [1.2.4]", (self.root / CHANGELOG).read_text(encoding="utf-8"))
+
     def test_writes_grouped_changelog_since_last_release_and_preserves_manifest(self):
         changelog = self.root / CHANGELOG
         changelog.write_text(ORIGINAL_CHANGELOG, encoding="utf-8")
