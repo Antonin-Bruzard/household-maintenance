@@ -7,10 +7,13 @@ Usage:
 
 The workflow starts an isolated container with this repository copied to
 /config/custom_components. ``--seed-v1-store`` first writes a non-empty
-version 1 task store so the run proves the v1 -> v2 Store migration. It also
+version 1 task store so the run proves the v1 -> v3 Store migration. It also
 writes two throwaway automations that call the ``household_maintenance``
 actions when a CI event fires, so the run proves the user-less automation
-path of the actions.
+path of the actions, and copies the small test task catalog of
+``tests/fixtures/catalog`` into the *copied* integration of the CI config
+directory (never into the repository's integration directory), replacing any
+shipped catalog so the checks do not depend on the real catalog content.
 
 The main run onboards a local administrator, creates a local non-admin
 household member, and uses Home Assistant's authenticated WebSocket API to
@@ -20,8 +23,19 @@ tasks and completion history survive a container restart. It also checks
 the ``household_maintenance.trigger`` / ``household_maintenance.complete``
 actions (registration, permissions through ``call_service``, history, the
 automation path with a null user) and the ``sensor.household_maintenance_due``
-state and ``tasks`` attribute. It deliberately prints no bearer token. All
-credentials are throwaway CI values.
+state and ``tasks`` attribute.
+
+For the task catalog it checks the ``catalog`` command for the administrator
+and the non-admin member (languages, retired flag, no ``sources``, the
+``active`` links), a grouped ``activate`` (default due dates, declared
+"last time done" history, a single update event), that a batch with one
+invalid item creates nothing, that non-admin users cannot activate, the
+``last_done_at`` change of ``update``, and that catalog-linked tasks survive a
+restart. Finally it writes a version 2 store into the running container,
+restarts it and checks the v2 -> v3 migration.
+
+It deliberately prints no bearer token. All credentials are throwaway CI
+values.
 """
 from __future__ import annotations
 
@@ -32,7 +46,9 @@ import sys
 import time
 import urllib.error
 import urllib.parse
+import shutil
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -45,6 +61,17 @@ CONFIG_DIR = Path(os.environ.get("HA_CONFIG", ".ha-config"))
 CONTAINER = os.environ.get("HA_CONTAINER", "household-maintenance-ci")
 STORE_FILE = CONFIG_DIR / ".storage" / "household_maintenance.tasks"
 DOMAIN = "household_maintenance"
+STORAGE_VERSION = 3
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TEST_CATALOG = REPO_ROOT / "tests" / "fixtures" / "catalog"
+CI_CATALOG_DIR = CONFIG_DIR / "custom_components" / DOMAIN / "catalog"
+TEST_CATALOG_IDS = [
+    "kitchen-hood-filter",
+    "smoke-detector-test",
+    "shower-seal-check",
+    "washing-machine-filter",
+    "light-bulb-dusting",
+]
 EVENT_UPDATED = f"{DOMAIN}_updated"
 SENSOR_ENTITY = f"sensor.{DOMAIN}_due"
 SENSOR_TASK_FIELDS = ("id", "title", "status", "due_at", "area_id", "estimated_minutes", "concrete_risk")
@@ -111,6 +138,36 @@ V1_STORE = {
                 "updated_at": "2029-01-02T00:00:00+00:00",
             },
         ],
+    },
+}
+
+
+# A non-empty store as written by the version 2 integration (1.0.x), loaded
+# last to prove the v2 -> v3 migration.
+V2_STORE = {
+    "version": 2,
+    "minor_version": 1,
+    "key": f"{DOMAIN}.tasks",
+    "data": {
+        "tasks": [
+            {
+                "id": "v2-boiler-service",
+                "title": "Service the boiler",
+                "description": None,
+                "area_id": None,
+                "recurrence": {"type": "interval", "days": 365},
+                "due_at": "2030-09-01T09:00:00+00:00",
+                "advance_notice_days": 30,
+                "estimated_minutes": 60,
+                "effort": "high",
+                "assignees": [],
+                "concrete_risk": True,
+                "history": [{"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 55, "user_id": None}],
+                "done_at": None,
+                "created_at": "2029-01-01T00:00:00+00:00",
+                "updated_at": "2029-09-01T09:00:00+00:00",
+            }
+        ]
     },
 }
 
@@ -344,6 +401,13 @@ def seed_v1_store() -> None:
     CONFIGURATION_FILE.write_text(configuration, encoding="utf-8")
     AUTOMATIONS_FILE.write_text(CI_AUTOMATIONS, encoding="utf-8")
     print("Seeded two event-driven automations that call the household_maintenance actions.")
+    if not CI_CATALOG_DIR.parent.is_dir():
+        fail(f"Copy the integration to {CI_CATALOG_DIR.parent} before seeding")
+    if CI_CATALOG_DIR.resolve().is_relative_to((REPO_ROOT / "custom_components").resolve()):
+        fail("Refusing to write the test catalog into the repository's integration directory")
+    shutil.rmtree(CI_CATALOG_DIR, ignore_errors=True)
+    shutil.copytree(TEST_CATALOG, CI_CATALOG_DIR)
+    print(f"Copied the {len(TEST_CATALOG_IDS)}-template test catalog into the CI copy of the integration.")
 
 
 def read_store_file() -> dict[str, Any]:
@@ -431,16 +495,26 @@ def assert_v1_migration(admin: HomeAssistantWebSocket) -> None:
             fail(f"Migrated task lacks v2 defaults: {task}")
     if smoke.get("recurrence") != {"type": "interval", "days": 180} or smoke.get("concrete_risk") is not True:
         fail(f"Critical v1 task was not migrated to an at-risk interval task: {smoke}")
-    if smoke.get("history") != [{"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": None, "user_id": None}]:
+    if smoke.get("history") != [
+        {"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": None, "user_id": None, "declared": False}
+    ]:
         fail(f"v1 completed_at was not migrated to history: {smoke}")
+    for task in (smoke, dust):
+        if task.get("template_id") is not None or task.get("template_revision_seen") is not None:
+            fail(f"Migrated task lacks v3 catalog defaults: {task}")
+        if task.get("frequency_proposal") is not None:
+            fail(f"Migrated task should have no frequency proposal: {task}")
     if dust.get("recurrence") != {"type": "interval", "days": 30} or dust.get("concrete_risk") is not False or dust.get("history") != []:
         fail(f"Low-priority v1 task was not migrated correctly: {dust}")
     stored = read_store_file()
-    if stored.get("version") != 2:
-        fail(f"Store file was not rewritten as version 2: version={stored.get('version')}")
-    if any("priority" in task for task in stored.get("data", {}).get("tasks", [])):
+    if stored.get("version") != STORAGE_VERSION:
+        fail(f"Store file was not rewritten as version {STORAGE_VERSION}: version={stored.get('version')}")
+    stored_tasks = stored.get("data", {}).get("tasks", [])
+    if any("priority" in task for task in stored_tasks):
         fail("Store file still contains priority after migration")
-    print("Version 1 store was migrated to version 2 on load.")
+    if any("template_id" not in task for task in stored_tasks):
+        fail("Store file lacks template_id after migration")
+    print(f"Version 1 store was migrated to version {STORAGE_VERSION} on load.")
 
 
 def exercise_admin_contract(admin: HomeAssistantWebSocket, member_id: str, area_id: str) -> dict[str, str]:
@@ -702,6 +776,7 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
             "completed_at": done["history"][-1].get("completed_at"),
             "actual_minutes": None,
             "user_id": None,
+            "declared": False,
         }:
             fail(f"Automation completion should record a null user: {done}")
         wait_for_sensor(admin, "an automation completion", lambda state: int(state["state"]) == base_count)
@@ -710,6 +785,188 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
     finally:
         member.close()
         admin.close()
+
+
+def parse_time(value: Any) -> datetime:
+    if not isinstance(value, str):
+        fail(f"Expected an ISO 8601 date, got {value!r}")
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def assert_catalog(ws: HomeAssistantWebSocket, who: str) -> None:
+    """Both languages, retired flag, no sources: same result for every user."""
+    english = ws.call({"type": f"{DOMAIN}/catalog", "language": "en-GB"})
+    french = ws.call({"type": f"{DOMAIN}/catalog", "language": "fr-FR"})
+    german = ws.call({"type": f"{DOMAIN}/catalog", "language": "de"})
+    if english.get("language") != "en" or french.get("language") != "fr" or german.get("language") != "en":
+        fail(f"Catalog language resolution is wrong for {who}: {english.get('language')} {french.get('language')} {german.get('language')}")
+    for result in (english, french):
+        templates = result.get("templates", [])
+        if [template.get("id") for template in templates] != TEST_CATALOG_IDS:
+            fail(f"Catalog for {who} does not list every test template in order: {templates}")
+        for template in templates:
+            if "sources" in template:
+                fail(f"Catalog exposes sources to {who}: {template}")
+            if not isinstance(template.get("active"), list) or "recommendations" not in template:
+                fail(f"Catalog template is missing active or recommendations for {who}: {template}")
+        retired = {template["id"]: template.get("retired") for template in templates}
+        if retired.get("light-bulb-dusting") is not True or retired.get("kitchen-hood-filter") is not False:
+            fail(f"Catalog for {who} does not carry the retired flag: {retired}")
+    titles = (english["templates"][0]["defaults"]["title"], french["templates"][0]["defaults"]["title"])
+    if titles != ("Clean the cooker hood filter", "Nettoyer le filtre de la hotte"):
+        fail(f"Catalog titles are not localised for {who}: {titles}")
+
+
+def exercise_catalog(admin: HomeAssistantWebSocket, member_token: str, area_id: str) -> dict[str, str]:
+    """Check the catalog and template activation; return the activated task ids by role."""
+    assert_catalog(admin, "the administrator")
+    member = HomeAssistantWebSocket(member_token)
+    try:
+        assert_catalog(member, "the non-admin member")
+        member.expect_error(
+            {"type": f"{DOMAIN}/activate", "items": [{"template_id": "kitchen-hood-filter"}]}, "unauthorized"
+        )
+        member.expect_error({"type": f"{DOMAIN}/frequency_proposal", "task_id": "v1-dust-shelves", "accept": True}, "unauthorized")
+    finally:
+        member.close()
+
+    before = len(list_tasks(admin, status="all")) + len(list_tasks(admin, status="done"))
+    future = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    valid = {"template_id": "kitchen-hood-filter"}
+    for items, code in (
+        ([valid, {"template_id": "light-bulb-dusting"}], "invalid_task"),
+        ([valid, {"template_id": "no-such-template"}], "invalid_task"),
+        ([valid, {"template_id": "kitchen-hood-filter", "last_done_at": future}], "invalid_task"),
+        ([valid, {"template_id": "kitchen-hood-filter", "area_id": "no-such-area"}], "invalid_task"),
+        ([valid, {"template_id": "kitchen-hood-filter", "effort": "high"}], "invalid_format"),
+        ([], "invalid_format"),
+        ([valid] * 51, "invalid_format"),
+    ):
+        admin.expect_error({"type": f"{DOMAIN}/activate", "items": items}, code)
+    after = len(list_tasks(admin, status="all")) + len(list_tasks(admin, status="done"))
+    if after != before:
+        fail(f"A refused activation batch still created tasks: {before} -> {after}")
+    print("Activation is refused for non-admin users and a batch with one invalid item creates nothing.")
+
+    last_done = (datetime.now(UTC) - timedelta(days=10)).replace(microsecond=0)
+    admin.events.clear()
+    result = admin.call(
+        {
+            "type": f"{DOMAIN}/activate",
+            "language": "fr",
+            "items": [
+                {"template_id": "kitchen-hood-filter", "area_id": area_id},
+                {"template_id": "kitchen-hood-filter", "last_done_at": last_done.isoformat(), "title": "Hotte du garage"},
+                {"template_id": "smoke-detector-test"},
+                {"template_id": "shower-seal-check"},
+                {"template_id": "washing-machine-filter"},
+            ],
+        }
+    )
+    tasks = result.get("tasks", [])
+    if len(tasks) != 5:
+        fail(f"Grouped activation did not return five tasks: {result}")
+    hood, hood_declared, smoke, once, triggered = tasks
+    for task, template_id in zip(tasks, ["kitchen-hood-filter", "kitchen-hood-filter", "smoke-detector-test", "shower-seal-check", "washing-machine-filter"]):
+        if task.get("template_id") != template_id or not isinstance(task.get("template_revision_seen"), int):
+            fail(f"Activated task does not keep its template link: {task}")
+        if task.get("frequency_proposal") is not None:
+            fail(f"A freshly activated task should have no frequency proposal: {task}")
+    if hood.get("title") != "Nettoyer le filtre de la hotte" or hood.get("area_id") != area_id:
+        fail(f"Activation did not use the French template defaults and the area: {hood}")
+    if hood.get("template_revision_seen") != 2:
+        fail(f"template_revision_seen is not the current template revision: {hood}")
+    created = parse_time(hood.get("created_at"))
+    if parse_time(hood.get("due_at")) != created + timedelta(days=45):
+        fail(f"Default due date is not now + days: {hood}")
+    if parse_time(hood_declared.get("due_at")) != last_done + timedelta(days=45) or hood_declared.get("title") != "Hotte du garage":
+        fail(f"Default due date is not last_done_at + days: {hood_declared}")
+    if hood_declared.get("history") != [
+        {"completed_at": hood_declared["history"][0].get("completed_at"), "actual_minutes": None, "user_id": None, "declared": True}
+    ] or parse_time(hood_declared["history"][0]["completed_at"]) != last_done:
+        fail(f"last_done_at was not recorded as a declared history entry: {hood_declared}")
+    if parse_time(hood_declared.get("last_completed_at")) != last_done:
+        fail(f"last_completed_at ignores the declared entry: {hood_declared}")
+    if parse_time(smoke.get("due_at")) != parse_time(smoke.get("created_at")) or smoke.get("status") != "due_today":
+        fail(f"A concrete-risk template is not due now: {smoke}")
+    if once.get("due_at") is not None or once.get("status") != "unscheduled":
+        fail(f"A once template should have no default due date: {once}")
+    if triggered.get("due_at") is not None or triggered.get("status") != "dormant":
+        fail(f"A triggered template should be dormant: {triggered}")
+
+    event = admin.wait_for_event().get("event", {}).get("data", {})
+    if event != {"action": "activate", "task_ids": [task["id"] for task in tasks]}:
+        fail(f"Activation did not fire one activate event with every task id: {event}")
+    list_tasks(admin)
+    if any(item.get("event", {}).get("data", {}).get("action") == "activate" for item in admin.events):
+        fail(f"Activation fired more than one update event: {admin.events}")
+    print("Grouped activation created five linked tasks with the default due dates and a single update event.")
+
+    active = {
+        template["id"]: template["active"]
+        for template in admin.call({"type": f"{DOMAIN}/catalog", "language": "en"})["templates"]
+    }
+    expected_hood = sorted([(hood["id"], area_id), (hood_declared["id"], None)], key=str)
+    if sorted(((item["task_id"], item["area_id"]) for item in active["kitchen-hood-filter"]), key=str) != expected_hood:
+        fail(f"Catalog active links do not list both hood tasks: {active}")
+    if active["light-bulb-dusting"] != [] or len(active["smoke-detector-test"]) != 1:
+        fail(f"Catalog active links are wrong: {active}")
+
+    declared_at = (datetime.now(UTC) - timedelta(days=5)).replace(microsecond=0)
+    updated = admin.call(
+        {"type": f"{DOMAIN}/update", "task_id": hood["id"], "changes": {"last_done_at": declared_at.isoformat()}}
+    )
+    if parse_time(updated.get("due_at")) != declared_at + timedelta(days=45) or not updated.get("history", [{}])[-1].get("declared"):
+        fail(f"update last_done_at did not add a declared entry and recompute due_at: {updated}")
+    admin.expect_error(
+        {"type": f"{DOMAIN}/update", "task_id": hood["id"], "changes": {"last_done_at": future}}, "invalid_task"
+    )
+    admin.expect_error({"type": f"{DOMAIN}/frequency_proposal", "task_id": hood["id"], "accept": True}, "invalid_task")
+    admin.expect_error({"type": f"{DOMAIN}/frequency_proposal", "task_id": "no-such-task", "accept": False}, "not_found")
+    print("update last_done_at records a declared entry and recomputes the due date; future dates are refused.")
+    return {"hood": hood["id"], "hood_declared": hood_declared["id"], "smoke": smoke["id"]}
+
+
+def write_store_in_container(payload: dict[str, Any]) -> None:
+    """Replace the task store file through the container (its files belong to root)."""
+    subprocess.run(
+        ["docker", "exec", "-i", CONTAINER, "sh", "-c", f"cat > /config/.storage/{STORE_FILE.name}"],
+        input=json.dumps(payload, indent=2) + "\n",
+        text=True,
+        check=True,
+    )
+
+
+def assert_v2_migration(token: str) -> None:
+    """Load a version 2 store after a restart and check the v2 -> v3 migration."""
+    write_store_in_container(V2_STORE)
+    subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
+    wait_for_home_assistant()
+    ws = HomeAssistantWebSocket(token)
+    try:
+        wait_for_integration(ws)
+        tasks = list_tasks(ws)
+        if [task.get("id") for task in tasks] != ["v2-boiler-service"]:
+            fail(f"The seeded version 2 store was not loaded: {tasks}")
+        boiler = tasks[0]
+        if boiler.get("template_id") is not None or boiler.get("template_revision_seen") is not None:
+            fail(f"v2 task lacks v3 catalog defaults: {boiler}")
+        if boiler.get("history") != [
+            {"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 55, "user_id": None, "declared": False}
+        ]:
+            fail(f"v2 history entries were not migrated with declared false: {boiler}")
+        if boiler.get("recurrence") != {"type": "interval", "days": 365} or boiler.get("concrete_risk") is not True:
+            fail(f"v2 task fields changed during migration: {boiler}")
+        stored = read_store_file()
+        if stored.get("version") != STORAGE_VERSION:
+            fail(f"Store file was not rewritten as version {STORAGE_VERSION}: version={stored.get('version')}")
+        if stored.get("data", {}).get("tasks", [{}])[0].get("history", [{}])[0].get("declared") is not False:
+            fail(f"Stored v3 history lacks declared: {stored}")
+        if len(ws.call({"type": f"{DOMAIN}/catalog"}).get("templates", [])) != len(TEST_CATALOG_IDS):
+            fail("Catalog is not loaded after the v2 -> v3 restart")
+    finally:
+        ws.close()
+    print(f"Version 2 store was migrated to version {STORAGE_VERSION} on load.")
 
 
 def exercise_runtime(token: str) -> None:
@@ -725,6 +982,7 @@ def exercise_runtime(token: str) -> None:
             fail(f"Could not create a Home Assistant area: {area}")
         member_id, member_token = create_member(admin)
         ids = exercise_admin_contract(admin, member_id, area_id)
+        catalog_ids = exercise_catalog(admin, member_token, area_id)
     finally:
         admin.close()
 
@@ -759,13 +1017,26 @@ def exercise_runtime(token: str) -> None:
         if [entry.get("user_id") for entry in laundry.get("history", [])] != [member_id, None]:
             fail(f"Action completion history did not survive restart: {laundry}")
         wait_for_sensor(persisted, "the task list after restart", timeout=60)
+        hood = by_id(tasks, catalog_ids["hood_declared"])
+        if hood.get("template_id") != "kitchen-hood-filter" or [entry.get("declared") for entry in hood.get("history", [])] != [True]:
+            fail(f"Catalog-linked task or declared history did not survive restart: {hood}")
+        if by_id(tasks, catalog_ids["hood"]).get("template_revision_seen") != 2:
+            fail("template_revision_seen did not survive restart")
+        active = {
+            template["id"]: template["active"]
+            for template in persisted.call({"type": f"{DOMAIN}/catalog"}).get("templates", [])
+        }
+        if len(active.get("kitchen-hood-filter", [])) != 2:
+            fail(f"Catalog active links are wrong after restart: {active}")
 
         persisted.call({"type": f"{DOMAIN}/delete", "task_id": ids["interval"]})
         if any(task.get("id") == ids["interval"] for task in list_tasks(persisted)):
             fail("Delete did not remove the task")
     finally:
         persisted.close()
-    print("Tasks and history survived restart; delete operation also succeeded.")
+    print("Tasks, history and catalog links survived restart; delete operation also succeeded.")
+
+    assert_v2_migration(token)
 
 
 def main(argv: list[str]) -> int:
