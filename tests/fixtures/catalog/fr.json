@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "language": "fr",
+  "templates": [
+    {
+      "id": "kitchen-hood-filter",
+      "revision": 2,
+      "retired": false,
+      "category": "kitchen",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Nettoyer le filtre de la hotte",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 45
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": 15,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 30,
+        "max_days": 60,
+        "reason": "Graisses accumulées : risque d'incendie et perte d'aspiration."
+      },
+      "recommendations": {
+        "why": "Un filtre gras aspire mal et peut prendre feu.",
+        "steps": [
+          "Couper la hotte.",
+          "Retirer le filtre.",
+          "Le laver à l'eau chaude savonneuse.",
+          "Le sécher puis le remettre."
+        ],
+        "materials": [
+          "Liquide vaisselle",
+          "Brosse souple"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Source de test",
+          "url": "https://example.org/hood-filter",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "smoke-detector-test",
+      "revision": 1,
+      "retired": false,
+      "category": "safety",
+      "room_kinds": [
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Tester les détecteurs de fumée",
+        "description": "Appuyer sur le bouton de test de chaque détecteur.",
+        "recurrence": {
+          "type": "interval",
+          "days": 28
+        },
+        "advance_notice_days": 3,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": true
+      },
+      "frequency": {
+        "min_days": 21,
+        "max_days": 35,
+        "reason": "Une pile vide rend le détecteur inutile."
+      },
+      "recommendations": {
+        "why": "Un détecteur muet ne protège plus personne.",
+        "steps": [
+          "Prévenir la maison du bruit.",
+          "Appuyer sur le bouton de test.",
+          "Remplacer la pile si le signal est faible."
+        ],
+        "materials": [
+          "Escabeau",
+          "Pile de rechange"
+        ],
+        "precautions": [
+          "Utiliser un escabeau stable."
+        ]
+      },
+      "sources": [
+        {
+          "title": "Source de test",
+          "url": "https://example.org/smoke-detectors",
+          "covers": [
+            "frequency",
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shower-seal-check",
+      "revision": 1,
+      "retired": false,
+      "category": "bathroom",
+      "room_kinds": [
+        "bathroom"
+      ],
+      "defaults": {
+        "title": "Vérifier le joint de la douche",
+        "description": null,
+        "recurrence": {
+          "type": "once"
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": null,
+        "effort": "medium",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "Un joint abîmé laisse l'eau s'infiltrer.",
+        "steps": [
+          "Inspecter le joint.",
+          "Repérer les fissures.",
+          "Noter les zones à refaire."
+        ],
+        "materials": [],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Source de test",
+          "url": "https://example.org/shower-seal",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "washing-machine-filter",
+      "revision": 1,
+      "retired": false,
+      "category": "laundry",
+      "room_kinds": [
+        "laundry_room",
+        "bathroom"
+      ],
+      "defaults": {
+        "title": "Nettoyer le filtre de la machine à laver",
+        "description": null,
+        "recurrence": {
+          "type": "triggered"
+        },
+        "advance_notice_days": 0,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "Un filtre bouché empêche la vidange.",
+        "steps": [
+          "Débrancher la machine.",
+          "Placer une serpillière.",
+          "Dévisser le filtre.",
+          "Le rincer puis le revisser."
+        ],
+        "materials": [
+          "Serpillière",
+          "Bassine"
+        ],
+        "precautions": [
+          "Débrancher la machine avant d'ouvrir le filtre."
+        ]
+      },
+      "sources": [
+        {
+          "title": "Source de test",
+          "url": "https://example.org/washing-machine",
+          "covers": [
+            "steps",
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "light-bulb-dusting",
+      "revision": 1,
+      "retired": true,
+      "category": "equipment",
+      "room_kinds": [],
+      "defaults": {
+        "title": "Dépoussiérer les ampoules",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 90
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": 20,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 60,
+        "max_days": 120,
+        "reason": "La poussière réduit la lumière."
+      },
+      "recommendations": {
+        "why": "Des ampoules propres éclairent mieux.",
+        "steps": [
+          "Éteindre la lumière.",
+          "Laisser refroidir.",
+          "Essuyer avec un chiffon sec."
+        ],
+        "materials": [
+          "Chiffon sec"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Source de test",
+          "url": "https://example.org/light-bulbs",
+          "covers": [
+            "frequency"
+          ]
+        }
+      ]
+    }
+  ]
+}

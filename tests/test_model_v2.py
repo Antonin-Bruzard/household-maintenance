@@ -1,4 +1,4 @@
-"""Unit tests for the Home Assistant-free task model (store schema v2)."""
+"""Unit tests for the Home Assistant-free task model (store schema v2 behaviour, still valid in v3)."""
 from __future__ import annotations
 
 import importlib.util
@@ -174,7 +174,7 @@ class RecurrenceTest(unittest.TestCase):
         later = NOW + timedelta(hours=1)
         done = model.apply_completion(task, now=later, user_id="u1", actual_minutes=25)
         self.assertEqual(done["due_at"], model.iso(later + timedelta(days=10)))
-        self.assertEqual(done["history"], [{"completed_at": model.iso(later), "actual_minutes": 25, "user_id": "u1"}])
+        self.assertEqual(done["history"], [{"completed_at": model.iso(later), "actual_minutes": 25, "user_id": "u1", "declared": False}])
         self.assertEqual(model.task_status(done, later), "scheduled")
         self.assertEqual(task["history"], [], "completion must not mutate its input")
         again = model.apply_completion(done, now=later, user_id=None)

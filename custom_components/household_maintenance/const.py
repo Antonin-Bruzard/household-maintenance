@@ -1,9 +1,13 @@
 DOMAIN = "household_maintenance"
 STORAGE_KEY = f"{DOMAIN}.tasks"
 # Version 2: recurrence object, area, effort, assignees, concrete risk and
-# completion history. Version 1 stores are migrated on load (see store.py).
-STORAGE_VERSION = 2
+# completion history. Version 3: catalog link (template_id,
+# template_revision_seen) and declared history entries. Older stores are
+# migrated on load (see store.py).
+STORAGE_VERSION = 3
 DATA_STORE = "store"
+# Read-only task template catalog shipped with the integration (see catalog.py).
+CATALOG_DIRECTORY = "catalog"
 PANEL_URL = "/household_maintenance/panel.js"
 CARD_URL = "/household_maintenance/household-maintenance-card.js"
 PANEL_COMPONENT = "household-maintenance-panel"
