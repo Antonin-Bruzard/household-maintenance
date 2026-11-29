@@ -7,14 +7,21 @@ Usage:
 
 The workflow starts an isolated container with this repository copied to
 /config/custom_components. ``--seed-v1-store`` first writes a non-empty
-version 1 task store so the run proves the v1 -> v2 Store migration.
+version 1 task store so the run proves the v1 -> v2 Store migration. It also
+writes two throwaway automations that call the ``household_maintenance``
+actions when a CI event fires, so the run proves the user-less automation
+path of the actions.
 
 The main run onboards a local administrator, creates a local non-admin
 household member, and uses Home Assistant's authenticated WebSocket API to
 check the v2 task contract, the permission split (any user may list and
 complete; only administrators create, update, trigger and delete), and that
-tasks and completion history survive a container restart. It deliberately
-prints no bearer token. All credentials are throwaway CI values.
+tasks and completion history survive a container restart. It also checks
+the ``household_maintenance.trigger`` / ``household_maintenance.complete``
+actions (registration, permissions through ``call_service``, history, the
+automation path with a null user) and the ``sensor.household_maintenance_due``
+state and ``tasks`` attribute. It deliberately prints no bearer token. All
+credentials are throwaway CI values.
 """
 from __future__ import annotations
 
@@ -39,6 +46,34 @@ CONTAINER = os.environ.get("HA_CONTAINER", "household-maintenance-ci")
 STORE_FILE = CONFIG_DIR / ".storage" / "household_maintenance.tasks"
 DOMAIN = "household_maintenance"
 EVENT_UPDATED = f"{DOMAIN}_updated"
+SENSOR_ENTITY = f"sensor.{DOMAIN}_due"
+SENSOR_TASK_FIELDS = ("id", "title", "status", "due_at", "area_id", "estimated_minutes", "concrete_risk")
+CI_TRIGGER_EVENT = f"{DOMAIN}_ci_trigger"
+CI_COMPLETE_EVENT = f"{DOMAIN}_ci_complete"
+CONFIGURATION_FILE = CONFIG_DIR / "configuration.yaml"
+AUTOMATIONS_FILE = CONFIG_DIR / "automations.yaml"
+# Classic automation syntax, accepted by Home Assistant 2024.7 and later.
+CI_AUTOMATIONS = f"""- id: household_maintenance_ci_trigger
+  alias: CI trigger a household task
+  mode: queued
+  trigger:
+    - platform: event
+      event_type: {CI_TRIGGER_EVENT}
+  action:
+    - service: {DOMAIN}.trigger
+      data:
+        task_id: "{{{{ trigger.event.data.task_id }}}}"
+- id: household_maintenance_ci_complete
+  alias: CI complete a household task
+  mode: queued
+  trigger:
+    - platform: event
+      event_type: {CI_COMPLETE_EVENT}
+  action:
+    - service: {DOMAIN}.complete
+      data:
+        task_id: "{{{{ trigger.event.data.task_id }}}}"
+"""
 MEMBER_USERNAME = "ci-member"
 MEMBER_PASSWORD = "ci-only-member-password-not-a-secret"
 
@@ -299,10 +334,16 @@ def assert_static_assets(token: str) -> None:
 
 
 def seed_v1_store() -> None:
-    """Write a non-empty version 1 store before Home Assistant starts."""
+    """Write a non-empty version 1 store and the CI automations before Home Assistant starts."""
     STORE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STORE_FILE.write_text(json.dumps(V1_STORE, indent=2) + "\n", encoding="utf-8")
     print(f"Seeded a version 1 store with {len(V1_STORE['data']['tasks'])} tasks.")
+    configuration = CONFIGURATION_FILE.read_text(encoding="utf-8") if CONFIGURATION_FILE.is_file() else "default_config:\n"
+    if "automation:" not in configuration:
+        configuration = configuration.rstrip("\n") + "\nautomation: !include automations.yaml\n"
+    CONFIGURATION_FILE.write_text(configuration, encoding="utf-8")
+    AUTOMATIONS_FILE.write_text(CI_AUTOMATIONS, encoding="utf-8")
+    print("Seeded two event-driven automations that call the household_maintenance actions.")
 
 
 def read_store_file() -> dict[str, Any]:
@@ -499,6 +540,178 @@ def exercise_member_permissions(member_token: str, member_id: str, ids: dict[str
     print("Non-admin member can list and complete, and is refused create/update/delete/trigger.")
 
 
+def call_action(ws: HomeAssistantWebSocket, service: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Call a household_maintenance action; return the result or {"_error": ...}."""
+    return ws.call({"type": "call_service", "domain": DOMAIN, "service": service, "service_data": data}, allow_error=True)
+
+
+def is_unauthorized(error: dict[str, Any] | None) -> bool:
+    # Home Assistant 2024.7 reports Unauthorized raised by an action as
+    # home_assistant_error "Unauthorized"; later versions may use unauthorized.
+    if not error:
+        return False
+    if error.get("code") == "unauthorized":
+        return True
+    return error.get("code") == "home_assistant_error" and "unauthorized" in str(error.get("message", "")).lower()
+
+
+def expected_sensor(ws: HomeAssistantWebSocket) -> tuple[str, list[dict[str, Any]]]:
+    """Sensor state and ``tasks`` attribute derived from the list command."""
+    tasks = list_tasks(ws)
+    count = sum(1 for task in tasks if task.get("status") in ("overdue", "due_today"))
+    top = [
+        {field: task.get(field) for field in SENSOR_TASK_FIELDS}
+        for task in tasks
+        if task.get("status") in ("overdue", "due_today", "upcoming")
+    ][:3]
+    return str(count), top
+
+
+def sensor_state(ws: HomeAssistantWebSocket) -> dict[str, Any] | None:
+    for state in ws.call({"type": "get_states"}):
+        if state.get("entity_id") == SENSOR_ENTITY:
+            return state
+    return None
+
+
+def sensor_task_ids(state: dict[str, Any]) -> list[str]:
+    return [task.get("id") for task in state.get("attributes", {}).get("tasks", [])]
+
+
+def wait_for_sensor(ws: HomeAssistantWebSocket, description: str, condition=None, timeout: float = 15) -> dict[str, Any]:
+    """Wait until the sensor matches the task list (and an optional condition)."""
+    deadline = time.monotonic() + timeout
+    state: dict[str, Any] | None = None
+    expected: tuple[str, list[dict[str, Any]]] = ("", [])
+    while time.monotonic() < deadline:
+        state = sensor_state(ws)
+        expected = expected_sensor(ws)
+        if (
+            state is not None
+            and state.get("state") == expected[0]
+            and state.get("attributes", {}).get("tasks") == expected[1]
+            and (condition is None or condition(state))
+        ):
+            return state
+        time.sleep(0.5)
+    fail(f"{SENSOR_ENTITY} does not reflect {description}: got {state}, expected state/tasks {expected}")
+
+
+def wait_for_task(ws: HomeAssistantWebSocket, task_id: str, condition, description: str, timeout: float = 15) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    task: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        task = by_id(list_tasks(ws), task_id)
+        if condition(task):
+            return task
+        time.sleep(0.5)
+    fail(f"Task {task_id} did not reach {description}: {task}")
+
+
+def assert_event(ws: HomeAssistantWebSocket, action: str, task_id: str) -> None:
+    data = ws.wait_for_event().get("event", {}).get("data", {})
+    if data != {"action": action, "task_id": task_id}:
+        fail(f"Expected {EVENT_UPDATED} {{action: {action}, task_id: {task_id}}}, got {data}")
+
+
+def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -> str:
+    """Check the trigger/complete actions and the due sensor; return the laundry task id."""
+    admin = HomeAssistantWebSocket(token)
+    member = HomeAssistantWebSocket(member_token)
+    try:
+        admin.call({"type": "subscribe_events", "event_type": EVENT_UPDATED})
+        services = admin.call({"type": "get_services"}).get(DOMAIN, {})
+        for name in ("trigger", "complete"):
+            if name not in services:
+                fail(f"Action {DOMAIN}.{name} is not registered: {sorted(services)}")
+        if "actual_minutes" not in services["complete"].get("fields", {}):
+            fail(f"complete action does not describe actual_minutes: {services['complete']}")
+        print("Actions household_maintenance.trigger and household_maintenance.complete are registered.")
+
+        initial = wait_for_sensor(admin, "the initial task list")
+        if initial.get("attributes", {}).get("icon") != "mdi:broom":
+            fail(f"Due sensor has an unexpected icon: {initial}")
+
+        laundry = admin.call(
+            {"type": f"{DOMAIN}/create", "title": "Hang out the laundry", "recurrence": {"type": "triggered"}, "estimated_minutes": 10}
+        )
+        laundry_id = laundry["id"]
+        assert_event(admin, "create", laundry_id)
+        baseline = wait_for_sensor(admin, "a new dormant task", lambda state: laundry_id not in sensor_task_ids(state))
+        base_count = int(baseline["state"])
+
+        # Non-admin users may not trigger, even through call_service.
+        error = call_action(member, "trigger", {"task_id": laundry_id}).get("_error")
+        if not is_unauthorized(error):
+            fail(f"Non-admin trigger action should be unauthorized, got {error or 'success'}")
+        if by_id(list_tasks(admin), laundry_id).get("status") != "dormant":
+            fail("Refused trigger action still changed the task")
+
+        error = call_action(admin, "trigger", {"task_id": "no-such-task"}).get("_error")
+        if not error or error.get("code") != "service_validation_error":
+            fail(f"Unknown task_id should be a service validation error, got {error or 'success'}")
+        error = call_action(admin, "trigger", {"task_id": "v1-smoke-detector"}).get("_error")
+        if not error or error.get("code") != "service_validation_error":
+            fail(f"Triggering an interval task should be a service validation error, got {error or 'success'}")
+        error = call_action(member, "complete", {"task_id": laundry_id, "actual_minutes": 0}).get("_error")
+        if not error or error.get("code") not in ("invalid_format", "service_validation_error"):
+            fail(f"actual_minutes 0 should be refused by the action schema, got {error or 'success'}")
+        print("Actions refuse a non-admin trigger, unknown task ids and invalid values.")
+
+        # An automation (no user in its context) may trigger.
+        admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": laundry_id}})
+        assert_event(admin, "trigger", laundry_id)
+        fired = wait_for_task(admin, laundry_id, lambda task: task.get("status") == "due_today", "due_today after the automation")
+        wait_for_sensor(
+            admin,
+            "a triggered task",
+            lambda state: laundry_id in sensor_task_ids(state) and int(state["state"]) == base_count + 1,
+        )
+
+        # An administrator may trigger through call_service; a pending task keeps its due date.
+        result = call_action(admin, "trigger", {"task_id": laundry_id})
+        if "_error" in result:
+            fail(f"Administrator trigger action failed: {result}")
+        assert_event(admin, "trigger", laundry_id)
+        if by_id(list_tasks(admin), laundry_id).get("due_at") != fired.get("due_at"):
+            fail("Re-triggering a pending task changed its due date")
+        print("Automation and administrator trigger actions wake a dormant task.")
+
+        # Any user may complete; the history records them.
+        result = call_action(member, "complete", {"task_id": laundry_id, "actual_minutes": 7})
+        if "_error" in result:
+            fail(f"Non-admin complete action failed: {result}")
+        assert_event(admin, "complete", laundry_id)
+        done = by_id(list_tasks(admin), laundry_id)
+        last = (done.get("history") or [{}])[-1]
+        if done.get("status") != "dormant" or last.get("user_id") != member_id or last.get("actual_minutes") != 7:
+            fail(f"Member complete action was not recorded in history: {done}")
+        wait_for_sensor(
+            admin,
+            "a completed task",
+            lambda state: laundry_id not in sensor_task_ids(state) and int(state["state"]) == base_count,
+        )
+
+        # An automation completes with a null user.
+        admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": laundry_id}})
+        assert_event(admin, "trigger", laundry_id)
+        admin.call({"type": "fire_event", "event_type": CI_COMPLETE_EVENT, "event_data": {"task_id": laundry_id}})
+        assert_event(admin, "complete", laundry_id)
+        done = wait_for_task(admin, laundry_id, lambda task: len(task.get("history", [])) == 2, "a second history entry")
+        if done.get("status") != "dormant" or done["history"][-1] != {
+            "completed_at": done["history"][-1].get("completed_at"),
+            "actual_minutes": None,
+            "user_id": None,
+        }:
+            fail(f"Automation completion should record a null user: {done}")
+        wait_for_sensor(admin, "an automation completion", lambda state: int(state["state"]) == base_count)
+        print("Complete action records the member, or null for an automation; the due sensor follows every change.")
+        return laundry_id
+    finally:
+        member.close()
+        admin.close()
+
+
 def exercise_runtime(token: str) -> None:
     admin = HomeAssistantWebSocket(token)
     try:
@@ -516,6 +729,7 @@ def exercise_runtime(token: str) -> None:
         admin.close()
 
     exercise_member_permissions(member_token, member_id, ids)
+    laundry_id = exercise_actions_and_sensor(token, member_token, member_id)
 
     stored = read_store_file()
     stored_task = by_id(stored.get("data", {}).get("tasks", []), ids["interval"])
@@ -541,6 +755,10 @@ def exercise_runtime(token: str) -> None:
             fail(f"Migrated history did not survive restart: {smoke}")
         by_id(list_tasks(persisted, status="done"), ids["once"])
         by_id(list_tasks(persisted, status="dormant"), ids["triggered"])
+        laundry = by_id(list_tasks(persisted, status="dormant"), laundry_id)
+        if [entry.get("user_id") for entry in laundry.get("history", [])] != [member_id, None]:
+            fail(f"Action completion history did not survive restart: {laundry}")
+        wait_for_sensor(persisted, "the task list after restart", timeout=60)
 
         persisted.call({"type": f"{DOMAIN}/delete", "task_id": ids["interval"]})
         if any(task.get("id") == ids["interval"] for task in list_tasks(persisted)):

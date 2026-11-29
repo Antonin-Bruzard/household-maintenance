@@ -65,6 +65,10 @@ class MaintenanceStore:
     async def async_list(self, status: str = "all", sort: str = model.SORT_COMPUTED) -> list[dict]:
         return model.list_tasks(self._data["tasks"], now=dt_util.now(), status=status, sort=sort)
 
+    def due_summary(self) -> dict[str, Any]:
+        """Return the due-tasks sensor projection at the current time."""
+        return model.due_summary(self._data["tasks"], now=dt_util.now())
+
     async def async_create(
         self,
         payload: dict,
