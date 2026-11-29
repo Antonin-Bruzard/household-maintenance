@@ -14,7 +14,7 @@ const ACTUAL_MINUTES = [1, 1440];
 const ESTIMATED_MINUTES = [1, 600];
 
 const STATUS_FILTERS = [
-  ["all", "Toutes (hors terminées)"],
+  ["all", "Toutes sauf terminées"],
   ["overdue", "En retard"],
   ["due_today", "Aujourd'hui"],
   ["upcoming", "Bientôt"],
@@ -62,10 +62,23 @@ function h(tag, props = {}, ...children) {
     else if (key.includes("-") || !(key in el)) el.setAttribute(key, value === true ? "" : value);
     else el[key] = value;
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child !== null && child !== undefined && child !== false) el.append(child);
   }
   return el;
+}
+
+// A field with its own <label for> so the accessible name is the label only;
+// the hint is announced as a description.
+function labelled(id, text, control, hint, className = "field") {
+  control.id = id;
+  let hintEl = null;
+  if (hint) {
+    hintEl = typeof hint === "string" ? h("span", { class: "hint", text: hint }) : hint;
+    hintEl.id = `${id}-hint`;
+    control.setAttribute("aria-describedby", hintEl.id);
+  }
+  return h("div", { class: className }, h("label", { htmlFor: id, text }), control, hintEl);
 }
 
 function errorText(err) {
@@ -177,12 +190,12 @@ const STYLE = `
   main { max-width: 960px; margin: 0 auto; padding: 16px; }
   .filters {
     display: grid; gap: 12px;
-    grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(140px, 1fr));
+    grid-template-columns: minmax(160px, 1.2fr) repeat(3, minmax(160px, 1fr));
     padding: 12px; border-radius: 12px;
     background: var(--card-background-color, #fff);
     border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
   }
-  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--secondary-text-color, #616161); }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--secondary-text-color, #616161); }
   input, select, textarea {
     font: inherit; font-size: 15px; color: var(--primary-text-color, #212121);
     background: var(--card-background-color, #fff);
@@ -197,12 +210,15 @@ const STYLE = `
     color: var(--primary-text-color, #212121); background: transparent;
     border: 1px solid var(--secondary-text-color, #616161);
   }
+  /* Text stays in the theme's text color: white on the default HA blue or
+     red text on white would fall below WCAG AA contrast. */
   button.primary {
-    background: var(--primary-color, #03a9f4);
-    border-color: var(--primary-color, #03a9f4);
-    color: var(--text-primary-color, #fff);
+    border: 2px solid var(--primary-color, #03a9f4);
+    background: rgba(3, 169, 244, 0.16);
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 18%, transparent);
+    font-weight: 600;
   }
-  button.danger { border-color: var(--error-color, #db4437); color: var(--error-color, #c62828); }
+  button.danger { border: 2px solid var(--error-color, #db4437); }
   button[disabled] { opacity: 0.55; cursor: progress; }
   :focus-visible { outline: 3px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
   .notice { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; display: flex; gap: 8px; align-items: center; }
@@ -237,6 +253,8 @@ const STYLE = `
   .detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
   .detail dt { color: var(--secondary-text-color, #616161); }
   .detail dd { margin: 0; white-space: pre-wrap; }
+  .id-group { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .id-group input { width: auto; min-width: 0; flex: 1 1 18ch; font-family: var(--code-font-family, monospace); font-size: 13px; }
   .detail h3 { font-size: 15px; margin: 14px 0 6px; font-weight: 500; }
   .detail ol { margin: 0; padding-left: 20px; }
   .empty, .error-box { padding: 24px; text-align: center; border-radius: 12px; background: var(--card-background-color, #fff); }
@@ -359,8 +377,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
   _subscribe() {
     if (this._unsubscribe || !this._hass || !this._hass.connection) return;
     try {
-      // Not `subscribeEvents`: Home Assistant reserves custom events to
-      // administrators, so every user goes through the integration command.
       const pending = this._hass.connection.subscribeMessage(() => this._scheduleRefresh(), {
         type: "household_maintenance/subscribe",
       });
@@ -517,10 +533,10 @@ class HouseholdMaintenancePanel extends HTMLElement {
         h(
           "section",
           { class: "filters", "aria-label": "Recherche et filtres" },
-          h("label", { class: "field search" }, "Rechercher", this._search),
-          h("label", { class: "field" }, "Statut", this._statusSelect),
-          h("label", { class: "field" }, "Zone", this._areaSelect),
-          h("label", { class: "field" }, "Tri", this._sortSelect),
+          labelled("hm-search", "Rechercher", this._search, null, "field search"),
+          labelled("hm-status", "Statut", this._statusSelect),
+          labelled("hm-area", "Zone", this._areaSelect),
+          labelled("hm-sort", "Tri", this._sortSelect),
         ),
         this._notice,
         this._summary,
@@ -547,7 +563,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     this._areaSelect.replaceChildren(
       h("option", { value: ALL_AREAS, text: "Toutes les zones", selected: this._area === ALL_AREAS }),
       h("option", { value: NO_AREA, text: "Sans zone", selected: this._area === NO_AREA }),
-      areas.map((area) => h("option", { value: area.id, text: area.name, selected: this._area === area.id })),
+      ...areas.map((area) => h("option", { value: area.id, text: area.name, selected: this._area === area.id })),
     );
     this._renderList();
   }
@@ -789,10 +805,55 @@ class HouseholdMaintenancePanel extends HTMLElement {
     return h(
       "section",
       { class: "detail", id: detailId, "aria-label": `Détail de « ${task.title} »` },
-      h("dl", {}, rows.map(([term, value]) => [h("dt", { text: term }), h("dd", { text: value })])),
+      h(
+        "dl",
+        {},
+        rows.map(([term, value]) => [h("dt", { text: term }), h("dd", { text: value })]),
+        // Admins write the automations that pass `task_id`.
+        this._isAdmin() ? [h("dt", { text: "Identifiant (automatisations)" }), h("dd", {}, this._taskIdField(task))] : null,
+      ),
       h("h3", { text: "Historique" }),
       historyList,
     );
+  }
+
+  _taskIdField(task) {
+    const field = h("input", {
+      class: "task-id",
+      type: "text",
+      readOnly: true,
+      value: task.id,
+      "aria-label": `Identifiant de « ${task.title} »`,
+      onfocus: (ev) => ev.target.select(),
+    });
+    const copy = h("button", {
+      type: "button",
+      text: "Copier",
+      "aria-label": `Copier l'identifiant de « ${task.title} »`,
+      onclick: async () => {
+        let copied = false;
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(task.id);
+            copied = true;
+          }
+        } catch (_) {
+          copied = false;
+        }
+        if (!copied) {
+          // Plain-HTTP installs have no async clipboard API.
+          field.focus();
+          field.select();
+          try {
+            copied = document.execCommand("copy");
+          } catch (_) {
+            copied = false;
+          }
+        }
+        this._showNotice(copied ? "Identifiant copié." : "Copie impossible : sélectionnez l'identifiant et copiez-le.", copied ? "success" : "error");
+      },
+    });
+    return h("span", { class: "id-group" }, field, copy);
   }
 
   // ---- admin form ------------------------------------------------------------
@@ -819,7 +880,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const editing = Boolean(task);
     const t = task || {};
     const recurrence = t.recurrence || { type: "interval", days: 30 };
-    const field = (label, control, hint) => h("label", { class: "field" }, label, control, hint ? h("span", { class: "hint", text: hint }) : null);
+    const field = (label, control, hint) => labelled(`hm-f-${control.name}`, label, control, hint);
 
     const title = h("input", { name: "title", required: true, value: t.title || "", autocomplete: "off" });
     const description = h("textarea", { name: "description", value: t.description || "" });
@@ -840,7 +901,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const daysField = field("Tous les … jours", days);
     const due = h("input", { name: "due_at", type: "datetime-local", value: toLocalInput(t.due_at) });
     const dueHint = h("span", { class: "hint" });
-    const dueField = h("label", { class: "field" }, "Échéance", due, dueHint);
+    const dueField = field("Échéance", due, dueHint);
     const triggeredHint = h("p", { class: "hint", text: "Une tâche sur déclenchement n'a pas d'échéance : elle devient à faire quand on la déclenche." });
     const notice = h("input", { name: "advance_notice_days", type: "number", inputMode: "numeric", min: "0", step: "1", value: String(t.advance_notice_days ?? 7) });
     const estimated = h("input", {

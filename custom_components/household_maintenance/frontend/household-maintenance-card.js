@@ -26,7 +26,7 @@ function h(tag, props = {}, ...children) {
     else if (key.includes("-") || !(key in el)) el.setAttribute(key, value === true ? "" : value);
     else el[key] = value;
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child !== null && child !== undefined && child !== false) el.append(child);
   }
   return el;
@@ -83,8 +83,11 @@ const STYLE = `
   }
   button {
     min-height: 36px; padding: 4px 14px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
-    border-radius: 8px; border: 1px solid var(--primary-color, #03a9f4);
-    background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff);
+    border-radius: 8px; border: 2px solid var(--primary-color, #03a9f4); font-weight: 600;
+    /* Theme text color on a light tint: white on the default blue is below WCAG AA. */
+    color: var(--primary-text-color, #212121);
+    background: rgba(3, 169, 244, 0.16);
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 18%, transparent);
   }
   button[disabled] { opacity: 0.55; cursor: progress; }
   :focus-visible { outline: 3px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
@@ -93,8 +96,10 @@ const STYLE = `
   .notice { margin: 0 16px; font-size: 14px; }
   .notice:empty { display: none; }
   .footer { padding: 8px 16px 14px; border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); margin-top: 6px; }
-  a { color: var(--primary-color, #03a9f4); font-weight: 500; text-decoration: none; display: inline-block; min-height: 32px; line-height: 32px; }
-  a:hover { text-decoration: underline; }
+  a {
+    color: var(--primary-text-color, #212121); font-weight: 500; display: inline-block; min-height: 32px; line-height: 32px;
+    text-decoration: underline; text-decoration-color: var(--primary-color, #03a9f4); text-decoration-thickness: 2px; text-underline-offset: 4px;
+  }
   [data-status="overdue"] { --status-color: var(--error-color, #db4437); }
   [data-status="due_today"] { --status-color: var(--warning-color, #ffa600); }
   [data-status="upcoming"] { --status-color: var(--info-color, #039be5); }
