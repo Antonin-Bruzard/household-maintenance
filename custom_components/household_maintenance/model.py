@@ -1,0 +1,523 @@
+"""Pure task model for Household Maintenance (store schema version 2).
+
+This module deliberately imports nothing from Home Assistant so it can be
+unit-tested on its own. Every time-dependent function takes ``now`` (a
+timezone-aware ``datetime``) as a parameter. Calendar comparisons such as
+"due today" use the timezone of ``now``; timestamps are stored in UTC.
+
+Validation errors raise ``ValueError`` with a human-readable message.
+"""
+from __future__ import annotations
+
+from collections.abc import Collection, Iterable
+from copy import deepcopy
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+RECURRENCE_INTERVAL = "interval"
+RECURRENCE_ONCE = "once"
+RECURRENCE_TRIGGERED = "triggered"
+RECURRENCE_TYPES = (RECURRENCE_INTERVAL, RECURRENCE_ONCE, RECURRENCE_TRIGGERED)
+
+EFFORTS = ("low", "medium", "high")
+
+STATUS_OVERDUE = "overdue"
+STATUS_DUE_TODAY = "due_today"
+STATUS_UPCOMING = "upcoming"
+STATUS_SCHEDULED = "scheduled"
+STATUS_UNSCHEDULED = "unscheduled"
+STATUS_DORMANT = "dormant"
+STATUS_DONE = "done"
+STATUSES = (
+    STATUS_OVERDUE,
+    STATUS_DUE_TODAY,
+    STATUS_UPCOMING,
+    STATUS_SCHEDULED,
+    STATUS_UNSCHEDULED,
+    STATUS_DORMANT,
+    STATUS_DONE,
+)
+LIST_STATUSES = ("all", *STATUSES)
+
+SORT_COMPUTED = "computed"
+SORT_DUE = "due"
+SORTS = (SORT_COMPUTED, SORT_DUE)
+
+DEFAULT_ADVANCE_NOTICE_DAYS = 7
+DEFAULT_EFFORT = "medium"
+ESTIMATED_MINUTES_RANGE = (1, 600)
+ACTUAL_MINUTES_RANGE = (1, 1440)
+SHORT_TASK_MINUTES = 10
+NON_INTERVAL_OVERDUE_SCALE_DAYS = 7
+
+_FIELD_ORDER = (
+    "title",
+    "description",
+    "area_id",
+    "recurrence",
+    "due_at",
+    "advance_notice_days",
+    "estimated_minutes",
+    "effort",
+    "assignees",
+    "concrete_risk",
+)
+EDITABLE_FIELDS = frozenset(_FIELD_ORDER)
+
+_DEFAULTS: dict[str, Any] = {
+    "description": None,
+    "area_id": None,
+    "due_at": None,
+    "advance_notice_days": DEFAULT_ADVANCE_NOTICE_DAYS,
+    "estimated_minutes": None,
+    "effort": DEFAULT_EFFORT,
+    "assignees": [],
+    "concrete_risk": False,
+}
+
+
+# --------------------------------------------------------------------------
+# Primitive helpers
+# --------------------------------------------------------------------------
+
+
+def iso(value: datetime) -> str:
+    """Serialise an aware datetime as a UTC ISO 8601 string."""
+    return value.astimezone(UTC).isoformat()
+
+
+def parse_datetime(value: Any, field: str = "due_at") -> datetime:
+    """Parse a timezone-aware ISO 8601 string."""
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be an ISO 8601 string")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field} is not a valid ISO 8601 date") from exc
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field} must include a timezone")
+    return parsed.astimezone(UTC)
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _require_aware(now: datetime) -> None:
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime")
+
+
+def _local_date(value: datetime, now: datetime) -> date:
+    return value.astimezone(now.tzinfo).date()
+
+
+# --------------------------------------------------------------------------
+# Field validation
+# --------------------------------------------------------------------------
+
+
+def _validate_title(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("title is required")
+    return value.strip()
+
+
+def _validate_description(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("description must be a string or null")
+    return value.strip() or None
+
+
+def _validate_area_id(value: Any, known: Collection[str] | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError("area_id must be a non-empty string or null")
+    if known is not None and value not in known:
+        raise ValueError(f"area_id {value} is not a known Home Assistant area")
+    return value
+
+
+def validate_recurrence(value: Any) -> dict[str, Any]:
+    """Return a normalised recurrence object."""
+    if not isinstance(value, dict):
+        raise ValueError("recurrence must be an object with a type")
+    kind = value.get("type")
+    if kind not in RECURRENCE_TYPES:
+        raise ValueError("recurrence type must be interval, once or triggered")
+    if kind == RECURRENCE_INTERVAL:
+        if set(value) - {"type", "days"}:
+            raise ValueError("interval recurrence accepts only type and days")
+        days = value.get("days")
+        if not _is_int(days) or days < 1:
+            raise ValueError("interval recurrence days must be an integer >= 1")
+        return {"type": kind, "days": days}
+    if set(value) != {"type"}:
+        raise ValueError(f"{kind} recurrence accepts only type")
+    return {"type": kind}
+
+
+def _validate_due_at(value: Any) -> str | None:
+    if value is None:
+        return None
+    return iso(parse_datetime(value))
+
+
+def _validate_notice(value: Any) -> int:
+    if not _is_int(value) or value < 0:
+        raise ValueError("advance_notice_days must be an integer >= 0")
+    return value
+
+
+def _validate_estimated_minutes(value: Any) -> int | None:
+    if value is None:
+        return None
+    low, high = ESTIMATED_MINUTES_RANGE
+    if not _is_int(value) or not low <= value <= high:
+        raise ValueError(f"estimated_minutes must be an integer between {low} and {high}, or null")
+    return value
+
+
+def validate_actual_minutes(value: Any) -> int | None:
+    """Validate the optional duration reported when completing a task."""
+    if value is None:
+        return None
+    low, high = ACTUAL_MINUTES_RANGE
+    if not _is_int(value) or not low <= value <= high:
+        raise ValueError(f"actual_minutes must be an integer between {low} and {high}, or null")
+    return value
+
+
+def _validate_effort(value: Any) -> str:
+    if value not in EFFORTS:
+        raise ValueError("effort must be low, medium or high")
+    return value
+
+
+def _validate_assignees(value: Any, known: Collection[str] | None) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError("assignees must be a list of Home Assistant user ids")
+    result: list[str] = []
+    for user_id in value:
+        if not isinstance(user_id, str) or not user_id:
+            raise ValueError("assignees must contain non-empty user id strings")
+        if known is not None and user_id not in known:
+            raise ValueError(f"assignee {user_id} is not a known Home Assistant user")
+        if user_id not in result:
+            result.append(user_id)
+    return result
+
+
+def _validate_concrete_risk(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError("concrete_risk must be a boolean")
+    return value
+
+
+def _normalise_fields(
+    candidate: dict[str, Any],
+    provided: Collection[str],
+    *,
+    area_ids: Collection[str] | None,
+    user_ids: Collection[str] | None,
+) -> dict[str, Any]:
+    """Validate a merged candidate.
+
+    Registry references (``area_id``, ``assignees``) are checked against the
+    known ids only when they are part of ``provided``, so an unrelated edit
+    does not fail because an area or user was removed from Home Assistant.
+    """
+    result = dict(candidate)
+    result["title"] = _validate_title(candidate.get("title"))
+    result["description"] = _validate_description(candidate.get("description"))
+    result["area_id"] = _validate_area_id(
+        candidate.get("area_id"), area_ids if "area_id" in provided else None
+    )
+    result["recurrence"] = validate_recurrence(candidate.get("recurrence"))
+    result["due_at"] = _validate_due_at(candidate.get("due_at"))
+    result["advance_notice_days"] = _validate_notice(candidate.get("advance_notice_days"))
+    result["estimated_minutes"] = _validate_estimated_minutes(candidate.get("estimated_minutes"))
+    result["effort"] = _validate_effort(candidate.get("effort"))
+    result["assignees"] = _validate_assignees(
+        candidate.get("assignees"), user_ids if "assignees" in provided else None
+    )
+    result["concrete_risk"] = _validate_concrete_risk(candidate.get("concrete_risk"))
+
+    kind = result["recurrence"]["type"]
+    if kind == RECURRENCE_INTERVAL and result["due_at"] is None:
+        raise ValueError("due_at is required for interval recurrence")
+    if kind == RECURRENCE_TRIGGERED and "due_at" in provided and result["due_at"] is not None:
+        raise ValueError("triggered tasks get a due date only when triggered")
+    return result
+
+
+def _reject_unknown_fields(payload: Any, label: str) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError(f"{label} must be an object")
+    unknown = set(payload) - EDITABLE_FIELDS
+    if unknown:
+        raise ValueError(f"{label} contains unsupported fields: {', '.join(sorted(unknown))}")
+    return payload
+
+
+# --------------------------------------------------------------------------
+# Task construction and mutations
+# --------------------------------------------------------------------------
+
+
+def build_task(
+    payload: dict[str, Any],
+    *,
+    task_id: str,
+    now: datetime,
+    area_ids: Collection[str] | None = None,
+    user_ids: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Create a validated v2 task from a creation payload.
+
+    ``area_ids`` / ``user_ids`` are the ids known to Home Assistant; ``None``
+    skips the existence check (pure unit tests).
+    """
+    _require_aware(now)
+    payload = _reject_unknown_fields(payload, "task")
+    if "recurrence" not in payload:
+        raise ValueError("recurrence is required")
+    candidate = {**deepcopy(_DEFAULTS), **deepcopy(payload)}
+    task = _normalise_fields(candidate, set(payload), area_ids=area_ids, user_ids=user_ids)
+    stamp = iso(now)
+    return {
+        "id": task_id,
+        **{key: task[key] for key in _FIELD_ORDER},
+        "history": [],
+        "done_at": None,
+        "created_at": stamp,
+        "updated_at": stamp,
+    }
+
+
+def apply_changes(
+    task: dict[str, Any],
+    changes: dict[str, Any],
+    *,
+    now: datetime,
+    area_ids: Collection[str] | None = None,
+    user_ids: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Return a copy of ``task`` with validated administrator changes applied."""
+    _require_aware(now)
+    changes = _reject_unknown_fields(changes, "changes")
+    if not changes:
+        raise ValueError("changes must contain at least one field")
+    candidate = {**deepcopy(task), **deepcopy(changes)}
+    old_kind = task["recurrence"]["type"]
+    recurrence = candidate.get("recurrence")
+    new_kind = recurrence.get("type") if isinstance(recurrence, dict) else None
+    if new_kind == RECURRENCE_TRIGGERED and old_kind != RECURRENCE_TRIGGERED and "due_at" not in changes:
+        # Switching to a triggered task makes it dormant until triggered.
+        candidate["due_at"] = None
+    updated = _normalise_fields(candidate, set(changes), area_ids=area_ids, user_ids=user_ids)
+    if updated["recurrence"]["type"] != RECURRENCE_ONCE:
+        updated["done_at"] = None
+    updated["updated_at"] = iso(now)
+    return updated
+
+
+def apply_completion(
+    task: dict[str, Any],
+    *,
+    now: datetime,
+    user_id: str | None,
+    actual_minutes: Any = None,
+) -> dict[str, Any]:
+    """Return a copy of ``task`` after one completion by ``user_id``."""
+    _require_aware(now)
+    minutes = validate_actual_minutes(actual_minutes)
+    if user_id is not None and (not isinstance(user_id, str) or not user_id):
+        raise ValueError("user_id must be a non-empty string or null")
+    if task_status(task, now) == STATUS_DONE:
+        raise ValueError("task is already done")
+    updated = deepcopy(task)
+    stamp = iso(now)
+    updated["history"].append({"completed_at": stamp, "actual_minutes": minutes, "user_id": user_id})
+    recurrence = updated["recurrence"]
+    if recurrence["type"] == RECURRENCE_INTERVAL:
+        updated["due_at"] = iso(now + timedelta(days=recurrence["days"]))
+    elif recurrence["type"] == RECURRENCE_ONCE:
+        updated["done_at"] = stamp
+    else:
+        updated["due_at"] = None
+    updated["updated_at"] = stamp
+    return updated
+
+
+def apply_trigger(task: dict[str, Any], *, now: datetime) -> dict[str, Any]:
+    """Return a copy of a triggered task made due now.
+
+    Triggering an already pending task keeps its original due date so that
+    repeated triggers do not hide how long it has been waiting.
+    """
+    _require_aware(now)
+    if task["recurrence"]["type"] != RECURRENCE_TRIGGERED:
+        raise ValueError("only triggered tasks can be triggered")
+    updated = deepcopy(task)
+    if updated["due_at"] is None:
+        updated["due_at"] = iso(now)
+        updated["updated_at"] = iso(now)
+    return updated
+
+
+# --------------------------------------------------------------------------
+# Status, projection and ordering
+# --------------------------------------------------------------------------
+
+
+def task_status(task: dict[str, Any], now: datetime) -> str:
+    """Compute the display status of a task at ``now``."""
+    _require_aware(now)
+    kind = task["recurrence"]["type"]
+    if kind == RECURRENCE_ONCE and task.get("done_at"):
+        return STATUS_DONE
+    if task.get("due_at") is None:
+        return STATUS_DORMANT if kind == RECURRENCE_TRIGGERED else STATUS_UNSCHEDULED
+    days_until = (_local_date(parse_datetime(task["due_at"]), now) - now.date()).days
+    if days_until < 0:
+        return STATUS_OVERDUE
+    if days_until == 0:
+        return STATUS_DUE_TODAY
+    if days_until <= task["advance_notice_days"]:
+        return STATUS_UPCOMING
+    return STATUS_SCHEDULED
+
+
+def days_overdue(task: dict[str, Any], now: datetime) -> int:
+    """Whole calendar days a task is late (0 when not overdue)."""
+    if task.get("due_at") is None:
+        return 0
+    return max(0, (now.date() - _local_date(parse_datetime(task["due_at"]), now)).days)
+
+
+def overdue_ratio(task: dict[str, Any], now: datetime) -> float:
+    """Lateness relative to the task frequency (days late / interval days, or / 7)."""
+    recurrence = task["recurrence"]
+    scale = recurrence["days"] if recurrence["type"] == RECURRENCE_INTERVAL else NON_INTERVAL_OVERDUE_SCALE_DAYS
+    return days_overdue(task, now) / scale
+
+
+def present(task: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Return the API projection of a stored task."""
+    item = deepcopy(task)
+    item["status"] = task_status(task, now)
+    history = task.get("history") or []
+    item["last_completed_at"] = history[-1]["completed_at"] if history else None
+    return item
+
+
+def _due_key(item: dict[str, Any]) -> tuple[int, float]:
+    if item.get("due_at") is None:
+        return (1, 0.0)
+    return (0, parse_datetime(item["due_at"]).timestamp())
+
+
+def _computed_key(item: dict[str, Any], now: datetime) -> tuple:
+    status = item["status"]
+    title = item["title"].casefold()
+    if item["concrete_risk"] and status in (STATUS_OVERDUE, STATUS_DUE_TODAY):
+        return (0, -overdue_ratio(item, now), (0, 0.0), title)
+    if status == STATUS_OVERDUE:
+        return (1, -overdue_ratio(item, now), (0, 0.0), title)
+    if status == STATUS_DUE_TODAY:
+        return (2, 0.0, (0, 0.0), title)
+    estimated = item.get("estimated_minutes")
+    if status == STATUS_UPCOMING and estimated is not None and estimated <= SHORT_TASK_MINUTES:
+        return (3, 0.0, _due_key(item), title)
+    if status == STATUS_DORMANT:
+        return (5, 0.0, (0, 0.0), title)
+    if status == STATUS_DONE:
+        return (6, 0.0, (0, 0.0), title)
+    return (4, 0.0, _due_key(item), title)
+
+
+def sort_tasks(items: Iterable[dict[str, Any]], sort: str, now: datetime) -> list[dict[str, Any]]:
+    """Sort presented tasks (each must carry ``status``)."""
+    items = list(items)
+    if sort == SORT_COMPUTED:
+        return sorted(items, key=lambda item: _computed_key(item, now))
+    if sort == SORT_DUE:
+        return sorted(
+            items,
+            key=lambda item: (item["status"] == STATUS_DONE, _due_key(item), item["title"].casefold()),
+        )
+    raise ValueError("sort must be computed or due")
+
+
+def list_tasks(
+    tasks: Iterable[dict[str, Any]],
+    *,
+    now: datetime,
+    status: str = "all",
+    sort: str = SORT_COMPUTED,
+) -> list[dict[str, Any]]:
+    """Filter and order stored tasks for the list API.
+
+    ``all`` returns every task except ``done`` ones; any other value returns
+    only tasks with that status.
+    """
+    _require_aware(now)
+    if status not in LIST_STATUSES:
+        raise ValueError(f"status must be one of {', '.join(LIST_STATUSES)}")
+    items = [present(task, now) for task in tasks]
+    if status == "all":
+        items = [item for item in items if item["status"] != STATUS_DONE]
+    else:
+        items = [item for item in items if item["status"] == status]
+    return sort_tasks(items, sort, now)
+
+
+# --------------------------------------------------------------------------
+# Storage migration
+# --------------------------------------------------------------------------
+
+
+def migrate_task_v1(task: dict[str, Any]) -> dict[str, Any]:
+    """Convert one v1 task (``recurrence_days``/``priority``) to the v2 schema."""
+    if not isinstance(task, dict) or not isinstance(task.get("id"), str):
+        raise ValueError("Stored v1 task is invalid")
+    days = task.get("recurrence_days", 30)
+    if not _is_int(days) or days < 1:
+        days = 30
+    notice = task.get("advance_notice_days", DEFAULT_ADVANCE_NOTICE_DAYS)
+    if not _is_int(notice) or notice < 0:
+        notice = DEFAULT_ADVANCE_NOTICE_DAYS
+    completed_at = task.get("completed_at")
+    history = (
+        [{"completed_at": completed_at, "actual_minutes": None, "user_id": None}] if completed_at else []
+    )
+    return {
+        "id": task["id"],
+        "title": task.get("title") or "Untitled task",
+        "description": task.get("description") or None,
+        "area_id": None,
+        "recurrence": {"type": RECURRENCE_INTERVAL, "days": days},
+        "due_at": task.get("due_at"),
+        "advance_notice_days": notice,
+        "estimated_minutes": None,
+        "effort": DEFAULT_EFFORT,
+        "assignees": [],
+        "concrete_risk": task.get("priority") in ("critical", "high"),
+        "history": history,
+        "done_at": None,
+        "created_at": task.get("created_at"),
+        "updated_at": task.get("updated_at"),
+    }
+
+
+def migrate_v1_to_v2(data: Any) -> dict[str, Any]:
+    """Convert the whole v1 store payload to v2 (``{"tasks": [...]}``)."""
+    if data is None:
+        return {"tasks": []}
+    if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
+        raise ValueError("Stored v1 maintenance data is invalid")
+    return {"tasks": [migrate_task_v1(task) for task in data.get("tasks", [])]}
