@@ -11,11 +11,20 @@ Local-first Home Assistant custom integration for every household task: periodic
 1. In **HACS → Integrations → ⋮ → Custom repositories**, add `Antonin-Bruzard/household-maintenance` with category **Integration**.
 2. Install **Household Maintenance** and restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration**, search for **Household Maintenance**, and complete the single local setup flow.
-4. The **Maintenance** sidebar panel appears for every Home Assistant user. Creating, editing, triggering and deleting tasks is reserved to administrators (see [Permissions](#permissions)).
+4. Open the **Maintenance** sidebar panel. It appears for every Home Assistant user, administrator or not.
+
+In the panel, every user can:
+
+- see the tasks in the computed order (see [Computed order](#computed-order)) or sorted by due date;
+- search by title and filter by status and by area;
+- open a task's details, including its completion history;
+- mark any task as done (**Fait**), optionally with the actual duration in minutes.
+
+Only administrators see the controls to create, edit, delete and trigger tasks; they are not shown to other users (see [Permissions](#permissions)). The task form covers every field of the [data model](#data-model): title, description, area, recurrence, due date, advance notice, estimated duration, effort, assignees and concrete risk. Assignees are picked from the Home Assistant users; leaving none selected keeps the task unassigned. Assignee names are shown when they are known, and no per-person lateness statistics are displayed.
+
+The panel and the card refresh after every change through the `household_maintenance/subscribe` command, and every five minutes because statuses depend on the date. Labels are in French and dates are shown in the user's local time (or the server time zone when the Home Assistant profile asks for it). The frontend is plain JavaScript served by the integration: it loads nothing from the network.
 
 A GitHub Release is not required for a HACS custom repository. This integration is not submitted to the default HACS catalog.
-
-> **UI status:** this version changes the backend task model (v2, below). The management panel and the Lovelace card shipped in this release still target the previous model; they are adapted to the v2 fields and permissions in a following release.
 
 ## Lovelace card
 
@@ -33,7 +42,13 @@ type: custom:household-maintenance-card
 limit: 3
 ```
 
-The card is a summary of the tasks that need attention and navigates to the panel.
+| Option | Default | Notes |
+|---|---|---|
+| `limit` | `3` | Number of tasks shown, an integer from 1 to 20. Any other value is rejected with a configuration error. |
+
+The card shows the first `limit` tasks of the computed order whose status is `overdue`, `due_today` or `upcoming`, each with its title, status, area and estimated duration. Every task has a **Fait** button that any user can press. The small minutes field next to it is optional: type the actual duration (1 to 1440 minutes) before pressing **Fait** (or press Enter in the field), or leave it empty to complete the task without a duration. The link at the bottom opens the panel (`/household-maintenance`).
+
+The card is a summary only: creating, editing, deleting, filtering and sorting tasks happen in the panel.
 
 ## Data model
 

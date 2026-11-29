@@ -38,7 +38,12 @@ class HacsContractTest(unittest.TestCase):
         self.assertIn("async_register_static_paths", init)
         self.assertIn("callWS", panel)
         self.assertIn("household_maintenance/update", panel)
-        self.assertIn("subscribeEvents", panel)
+        for frontend in (panel, card):
+            # Custom bus events are admin-only in Home Assistant: every user
+            # subscribes through the integration command instead.
+            self.assertIn("subscribeMessage", frontend)
+            self.assertIn("household_maintenance/subscribe", frontend)
+            self.assertNotIn("subscribeEvents(", frontend)
         self.assertIn("callWS", card)
         self.assertIn("customCards", card)
 
