@@ -11,3 +11,11 @@ PANEL_PATH = "household-maintenance"
 PANEL_TITLE = "Maintenance"
 PANEL_ICON = "mdi:toolbox-outline"
 EVENT_UPDATED = f"{DOMAIN}_updated"
+SERVICE_TRIGGER = "trigger"
+SERVICE_COMPLETE = "complete"
+ATTR_TASK_ID = "task_id"
+ATTR_ACTUAL_MINUTES = "actual_minutes"
+SENSOR_DUE_KEY = "due"
+SENSOR_DUE_ICON = "mdi:broom"
+# Statuses depend on time, so the due sensor is recomputed at least this often.
+SENSOR_REFRESH_MINUTES = 15

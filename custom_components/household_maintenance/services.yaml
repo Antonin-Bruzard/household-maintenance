@@ -1,0 +1,25 @@
+trigger:
+  fields:
+    task_id:
+      required: true
+      example: "3f0c6a52-8f1e-4c1a-9a43-2d2f7c4b9e10"
+      selector:
+        text:
+
+complete:
+  fields:
+    task_id:
+      required: true
+      example: "3f0c6a52-8f1e-4c1a-9a43-2d2f7c4b9e10"
+      selector:
+        text:
+    actual_minutes:
+      required: false
+      example: 15
+      selector:
+        number:
+          min: 1
+          max: 1440
+          step: 1
+          mode: box
+          unit_of_measurement: min

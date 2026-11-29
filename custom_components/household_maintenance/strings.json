@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Household Maintenance",
+        "description": "Set up the local household task list."
+      }
+    },
+    "abort": {
+      "already_configured": "Household Maintenance is already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "due": {
+        "name": "Due tasks",
+        "state_attributes": {
+          "tasks": {
+            "name": "Next tasks"
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "trigger": {
+      "name": "Trigger task",
+      "description": "Makes a triggered household task due now, for example when the washing machine finishes. Administrators and automations only.",
+      "fields": {
+        "task_id": {
+          "name": "Task ID",
+          "description": "ID of a task whose recurrence type is triggered."
+        }
+      }
+    },
+    "complete": {
+      "name": "Complete task",
+      "description": "Marks a household task as done and records it in the task history.",
+      "fields": {
+        "task_id": {
+          "name": "Task ID",
+          "description": "ID of the task to complete."
+        },
+        "actual_minutes": {
+          "name": "Actual minutes",
+          "description": "Optional time actually spent on the task, from 1 to 1440 minutes."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "task_not_found": {
+      "message": "Unknown household task: {task_id}."
+    },
+    "invalid_operation": {
+      "message": "Invalid operation on household task {task_id}: {error}."
+    }
+  }
+}

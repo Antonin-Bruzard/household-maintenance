@@ -477,6 +477,37 @@ def list_tasks(
 
 
 # --------------------------------------------------------------------------
+# Due-tasks sensor projection
+# --------------------------------------------------------------------------
+
+DUE_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY)
+SUMMARY_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_UPCOMING)
+SUMMARY_LIMIT = 3
+SUMMARY_FIELDS = ("id", "title", "status", "due_at", "area_id", "estimated_minutes", "concrete_risk")
+
+
+def due_summary(
+    tasks: Iterable[dict[str, Any]],
+    *,
+    now: datetime,
+    limit: int = SUMMARY_LIMIT,
+) -> dict[str, Any]:
+    """Compute the due-tasks sensor from stored tasks.
+
+    ``count`` is the number of ``overdue`` and ``due_today`` tasks. ``tasks``
+    holds the first ``limit`` tasks of the computed order whose status is
+    ``overdue``, ``due_today`` or ``upcoming``, reduced to ``SUMMARY_FIELDS``.
+    """
+    items = list_tasks(tasks, now=now, status="all", sort=SORT_COMPUTED)
+    count = sum(1 for item in items if item["status"] in DUE_STATUSES)
+    selected = [item for item in items if item["status"] in SUMMARY_STATUSES][: max(0, limit)]
+    return {
+        "count": count,
+        "tasks": [{field: item.get(field) for field in SUMMARY_FIELDS} for item in selected],
+    }
+
+
+# --------------------------------------------------------------------------
 # Storage migration
 # --------------------------------------------------------------------------
 

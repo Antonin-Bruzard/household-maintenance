@@ -7,12 +7,16 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.const import Platform
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 
 from . import model
 from .const import (
+    ATTR_ACTUAL_MINUTES,
+    ATTR_TASK_ID,
     CARD_URL,
     DATA_STORE,
     DOMAIN,
@@ -22,10 +26,13 @@ from .const import (
     PANEL_PATH,
     PANEL_TITLE,
     PANEL_URL,
+    SERVICE_COMPLETE,
+    SERVICE_TRIGGER,
 )
 from .store import MaintenanceStore
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+PLATFORMS = [Platform.SENSOR]
 
 # Value checks are done by model.py so every invalid value is reported as
 # ``invalid_task``; the schemas only fix which keys each command accepts.
@@ -41,6 +48,17 @@ _UPDATE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/update", vol.Required("task_i
 _COMPLETE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/complete", vol.Required("task_id"): str, vol.Optional("actual_minutes"): object}
 _TRIGGER_SCHEMA = {vol.Required("type"): f"{DOMAIN}/trigger", vol.Required("task_id"): str}
 _DELETE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/delete", vol.Required("task_id"): str}
+
+# Home Assistant actions (services) for automations, scripts, NFC tags and buttons.
+_TRIGGER_SERVICE_SCHEMA = vol.Schema({vol.Required(ATTR_TASK_ID): cv.string})
+_COMPLETE_SERVICE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_TASK_ID): cv.string,
+        vol.Optional(ATTR_ACTUAL_MINUTES): vol.Any(
+            None, vol.All(vol.Coerce(int), vol.Range(*model.ACTUAL_MINUTES_RANGE))
+        ),
+    }
+)
 
 
 def _store(hass: HomeAssistant) -> MaintenanceStore:
@@ -108,6 +126,31 @@ async def websocket_list(hass: HomeAssistant, connection: websocket_api.ActiveCo
         _send_exception(connection, msg, exc)
 
 
+async def _async_apply(hass: HomeAssistant, operation: str, data: dict, user_id: str | None) -> dict[str, Any]:
+    """Run one task operation and announce it on the event bus.
+
+    Shared by the WebSocket commands and the Home Assistant actions; callers
+    check permissions first. Raises ``KeyError`` for an unknown task and
+    ``ValueError`` for an invalid value or operation.
+    """
+    store = _store(hass)
+    result: dict[str, Any]
+    if operation == "create":
+        payload = {key: value for key, value in data.items() if key not in ("id", "type")}
+        result = await store.async_create(payload, **await _known_references(hass))
+    elif operation == "update":
+        result = await store.async_update(data["task_id"], data["changes"], **await _known_references(hass))
+    elif operation == "complete":
+        result = await store.async_complete(data["task_id"], user_id, data.get("actual_minutes"))
+    elif operation == "trigger":
+        result = await store.async_trigger(data["task_id"])
+    else:
+        await store.async_delete(data["task_id"])
+        result = {"task_id": data["task_id"]}
+    hass.bus.async_fire(EVENT_UPDATED, {"action": operation, "task_id": result.get("id", data.get("task_id"))})
+    return result
+
+
 async def _mutate(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -121,22 +164,7 @@ async def _mutate(
     if admin_only and not _require_admin(connection, msg):
         return
     try:
-        store = _store(hass)
-        result: dict[str, Any]
-        if operation == "create":
-            payload = {key: value for key, value in msg.items() if key not in ("id", "type")}
-            result = await store.async_create(payload, **await _known_references(hass))
-        elif operation == "update":
-            result = await store.async_update(msg["task_id"], msg["changes"], **await _known_references(hass))
-        elif operation == "complete":
-            result = await store.async_complete(msg["task_id"], connection.user.id, msg.get("actual_minutes"))
-        elif operation == "trigger":
-            result = await store.async_trigger(msg["task_id"])
-        else:
-            await store.async_delete(msg["task_id"])
-            result = {"task_id": msg["task_id"]}
-        hass.bus.async_fire(EVENT_UPDATED, {"action": operation, "task_id": result.get("id", msg.get("task_id"))})
-        connection.send_result(msg["id"], result)
+        connection.send_result(msg["id"], await _async_apply(hass, operation, msg, connection.user.id))
     except (KeyError, ValueError) as exc:
         _send_exception(connection, msg, exc)
 
@@ -195,6 +223,58 @@ async def _async_setup_runtime(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_delete)
 
 
+async def _async_require_admin_or_automation(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Refuse an action called by a non-admin user.
+
+    Calls without a user (automations, scripts started by the system, NFC
+    tags, physical buttons) are allowed.
+    """
+    user_id = call.context.user_id
+    if user_id is None:
+        return
+    user = await hass.auth.async_get_user(user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    if not user.is_admin:
+        raise Unauthorized(context=call.context)
+
+
+async def _async_call_action(hass: HomeAssistant, call: ServiceCall, operation: str) -> None:
+    task_id = call.data[ATTR_TASK_ID]
+    try:
+        await _async_apply(hass, operation, dict(call.data), call.context.user_id)
+    except KeyError as exc:
+        raise ServiceValidationError(
+            f"Unknown household task: {task_id}",
+            translation_domain=DOMAIN,
+            translation_key="task_not_found",
+            translation_placeholders={"task_id": task_id},
+        ) from exc
+    except ValueError as exc:
+        raise ServiceValidationError(
+            f"Invalid operation on household task {task_id}: {exc}",
+            translation_domain=DOMAIN,
+            translation_key="invalid_operation",
+            translation_placeholders={"task_id": task_id, "error": str(exc)},
+        ) from exc
+
+
+@callback
+def _async_register_services(hass: HomeAssistant) -> None:
+    async def handle_trigger(call: ServiceCall) -> None:
+        # Triggering stays an administrator operation for people; automations may do it.
+        await _async_require_admin_or_automation(hass, call)
+        await _async_call_action(hass, call, "trigger")
+
+    async def handle_complete(call: ServiceCall) -> None:
+        # Anyone may complete a task. The history records the calling user, or
+        # null when the call comes from an automation, an NFC tag or a button.
+        await _async_call_action(hass, call, "complete")
+
+    hass.services.async_register(DOMAIN, SERVICE_TRIGGER, handle_trigger, schema=_TRIGGER_SERVICE_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_COMPLETE, handle_complete, schema=_COMPLETE_SERVICE_SCHEMA)
+
+
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Declare configuration validation for the config-entry integration."""
     return True
@@ -203,9 +283,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Configure the single local task store through the UI integration flow."""
     await _async_setup_runtime(hass)
+    _async_register_services(hass)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload the due sensor and the actions, then release the task store."""
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    for service in (SERVICE_TRIGGER, SERVICE_COMPLETE):
+        hass.services.async_remove(DOMAIN, service)
     hass.data.pop(DOMAIN, None)
     return True
