@@ -28,27 +28,38 @@ A GitHub Release is not required for a HACS custom repository. This integration 
 
 ## Lovelace card
 
-Add the served JavaScript resource once in **Settings → Dashboards → Resources**:
+The integration loads the card automatically on every dashboard, in storage and YAML mode alike: no Lovelace resource is needed.
 
-```yaml
-url: /household_maintenance/household-maintenance-card.js
-type: module
-```
+> If you added the resource `/household_maintenance/household-maintenance-card.js` by hand before version 1.1.0, you can delete it in **Settings → Dashboards → ⋮ → Resources**. Keeping it does no harm: the card is only defined once.
 
-Then use:
+To add the card from the interface, open a dashboard, choose **Edit dashboard → Add card** and pick **Household Maintenance**. The card picker shows a live preview with your real tasks, or « Rien à faire bientôt » when none needs attention; the **Fait** button does nothing in the preview. The visual editor then sets every option below, and switching to the YAML editor and back keeps the configuration.
+
+In YAML:
 
 ```yaml
 type: custom:household-maintenance-card
-limit: 3
+title: Maison
+limit: 5
+statuses:
+  - overdue
+  - due_today
+areas:
+  - cuisine
+  - salon
 ```
 
 | Option | Default | Notes |
 |---|---|---|
-| `limit` | `3` | Number of tasks shown, an integer from 1 to 20. Any other value is rejected with a configuration error. |
+| `limit` | `3` | Number of tasks shown, an integer from 1 to 20, applied after the status and area filters. Any other value is rejected with a configuration error. |
+| `title` | `Maintenance` | Card header text. `""` hides the whole header, task count included. |
+| `statuses` | `[overdue, due_today, upcoming]` | Statuses to show: a non-empty list taken from `overdue`, `due_today` and `upcoming`. Any other value is rejected with a configuration error. |
+| `areas` | `[]` | Home Assistant `area_id`s to show. An empty list shows every task, including tasks without an area; otherwise only tasks of these areas are shown. An area deleted from Home Assistant is ignored without an error. |
 
-The card shows the first `limit` tasks of the computed order whose status is `overdue`, `due_today` or `upcoming`, each with its title, status, area and estimated duration. Every task has a **Fait** button that any user can press. The small minutes field next to it is optional: type the actual duration (1 to 1440 minutes) before pressing **Fait** (or press Enter in the field), or leave it empty to complete the task without a duration. The link at the bottom opens the panel (`/household-maintenance`).
+Existing configurations with only `type` and `limit` keep working with the defaults above.
 
-The card is a summary only: creating, editing, deleting, filtering and sorting tasks happen in the panel.
+The card shows the first `limit` tasks of the computed order that match the filters, each with its title, status, area and estimated duration. The count in the header (« N à surveiller ») counts the tasks that match the filters, before `limit`. Every task has a **Fait** button that any user can press. The small minutes field next to it is optional: type the actual duration (1 to 1440 minutes) before pressing **Fait** (or press Enter in the field), or leave it empty to complete the task without a duration. The link at the bottom opens the panel (`/household-maintenance`).
+
+The card is a summary only: creating, editing, deleting and sorting tasks happen in the panel.
 
 ## Data model
 
