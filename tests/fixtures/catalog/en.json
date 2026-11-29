@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "language": "en",
+  "templates": [
+    {
+      "id": "kitchen-hood-filter",
+      "revision": 2,
+      "retired": false,
+      "category": "kitchen",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Clean the cooker hood filter",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 45
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": 15,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 30,
+        "max_days": 60,
+        "reason": "Built-up grease is a fire risk and reduces suction."
+      },
+      "recommendations": {
+        "why": "A greasy filter draws poorly and can catch fire.",
+        "steps": [
+          "Switch the hood off.",
+          "Remove the filter.",
+          "Wash it in hot soapy water.",
+          "Dry it and put it back."
+        ],
+        "materials": [
+          "Washing-up liquid",
+          "Soft brush"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Test source",
+          "url": "https://example.org/hood-filter",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "smoke-detector-test",
+      "revision": 1,
+      "retired": false,
+      "category": "safety",
+      "room_kinds": [
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Test the smoke detectors",
+        "description": "Press the test button of every detector.",
+        "recurrence": {
+          "type": "interval",
+          "days": 28
+        },
+        "advance_notice_days": 3,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": true
+      },
+      "frequency": {
+        "min_days": 21,
+        "max_days": 35,
+        "reason": "A flat battery makes the detector useless."
+      },
+      "recommendations": {
+        "why": "A silent detector protects nobody.",
+        "steps": [
+          "Warn the household about the noise.",
+          "Press the test button.",
+          "Replace the battery if the signal is weak."
+        ],
+        "materials": [
+          "Step ladder",
+          "Spare battery"
+        ],
+        "precautions": [
+          "Use a stable step ladder."
+        ]
+      },
+      "sources": [
+        {
+          "title": "Test source",
+          "url": "https://example.org/smoke-detectors",
+          "covers": [
+            "frequency",
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shower-seal-check",
+      "revision": 1,
+      "retired": false,
+      "category": "bathroom",
+      "room_kinds": [
+        "bathroom"
+      ],
+      "defaults": {
+        "title": "Check the shower seal",
+        "description": null,
+        "recurrence": {
+          "type": "once"
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": null,
+        "effort": "medium",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "A damaged seal lets water seep in.",
+        "steps": [
+          "Inspect the seal.",
+          "Look for cracks.",
+          "Note the parts to redo."
+        ],
+        "materials": [],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Test source",
+          "url": "https://example.org/shower-seal",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "washing-machine-filter",
+      "revision": 1,
+      "retired": false,
+      "category": "laundry",
+      "room_kinds": [
+        "laundry_room",
+        "bathroom"
+      ],
+      "defaults": {
+        "title": "Clean the washing machine filter",
+        "description": null,
+        "recurrence": {
+          "type": "triggered"
+        },
+        "advance_notice_days": 0,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "A clogged filter stops the machine draining.",
+        "steps": [
+          "Unplug the machine.",
+          "Lay down a cloth.",
+          "Unscrew the filter.",
+          "Rinse it and screw it back."
+        ],
+        "materials": [
+          "Floor cloth",
+          "Basin"
+        ],
+        "precautions": [
+          "Unplug the machine before opening the filter."
+        ]
+      },
+      "sources": [
+        {
+          "title": "Test source",
+          "url": "https://example.org/washing-machine",
+          "covers": [
+            "steps",
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "light-bulb-dusting",
+      "revision": 1,
+      "retired": true,
+      "category": "equipment",
+      "room_kinds": [],
+      "defaults": {
+        "title": "Dust the light bulbs",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 90
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": 20,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 60,
+        "max_days": 120,
+        "reason": "Dust reduces the light output."
+      },
+      "recommendations": {
+        "why": "Clean bulbs give more light.",
+        "steps": [
+          "Switch the light off.",
+          "Let it cool down.",
+          "Wipe with a dry cloth."
+        ],
+        "materials": [
+          "Dry cloth"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Test source",
+          "url": "https://example.org/light-bulbs",
+          "covers": [
+            "frequency"
+          ]
+        }
+      ]
+    }
+  ]
+}
