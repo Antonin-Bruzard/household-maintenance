@@ -218,6 +218,22 @@ bash verify.sh
 
 For a disposable Home Assistant development instance, copy the repository's `custom_components/household_maintenance` directory into that instance's `config/custom_components/`, start Home Assistant, add the integration through Settings, create a task in the panel, restart the disposable instance, and confirm the task remains. Do not test against a production Home Assistant instance.
 
+## Releases and versioning
+
+The integration's [manifest](custom_components/household_maintenance/manifest.json) defines its version as `MAJOR.MINOR.PATCH`. Choose the bump from the Conventional Commits included in the release:
+
+- **Patch** for compatible fixes (`fix:`).
+- **Minor** for compatible features (`feat:`).
+- **Major** for incompatible changes (`!` in the commit header or a `BREAKING CHANGE:` footer), such as an incompatible store format, WebSocket contract change or removed action.
+
+To publish a release:
+
+1. From a clean Git working tree with the release tags fetched, run `python3 scripts/bump_version.py patch` (or use `minor`, `major`, or an explicit `X.Y.Z`). Add `--dry-run` to preview the version and changelog entry.
+2. Review the generated entry in [CHANGELOG.md](CHANGELOG.md), commit it with the manifest change, and open a PR targeting `main`.
+3. Merge the PR after the required checks pass. GitHub Actions creates the `vX.Y.Z` tag and [GitHub release](https://github.com/Antonin-Bruzard/household-maintenance/releases) on the merged commit, using that version's changelog entry as the release notes.
+
+HACS detects the published GitHub releases for this custom repository and offers available updates. Install the update from HACS and restart Home Assistant.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
