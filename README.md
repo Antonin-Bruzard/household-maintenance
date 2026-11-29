@@ -77,7 +77,7 @@ The API projection adds two computed fields: `status` and `last_completed_at` (t
 
 - **interval** — completing the task sets `due_at` to the completion time plus `days`.
 - **once** — completing the task marks it `done`. It keeps its history but is no longer listed by default.
-- **triggered** — the task has no due date (`dormant`) until something triggers it, which sets `due_at` to now. Triggering a task that is already pending keeps its original due date. Completing it returns it to `dormant`. In this version a task is triggered through the `household_maintenance/trigger` command; a Home Assistant action for automations is planned.
+- **triggered** — the task has no due date (`dormant`) until something triggers it, which sets `due_at` to now. Triggering a task that is already pending keeps its original due date. Completing it returns it to `dormant`. A task is triggered by the `household_maintenance.trigger` action (from an automation, see [Automations](#automations)) or the `household_maintenance/trigger` WebSocket command.
 
 ### Statuses
 
@@ -119,6 +119,7 @@ Version 1 stores are migrated automatically when the integration loads, through 
 
 - Every authenticated Home Assistant user, whatever their role, can see the panel, list tasks, subscribe to updates, and mark **any** task as done, including a task assigned to someone else. The history entry records who completed it.
 - Creating, updating, triggering and deleting tasks requires a Home Assistant administrator. Other users receive the `unauthorized` error.
+- The [actions](#actions) follow the same split: any user may call `household_maintenance.complete`; `household_maintenance.trigger` is refused for a non-admin user and allowed for administrators and for calls without a user (automations, scripts run by Home Assistant itself).
 - There is no anonymous access: every command goes through the authenticated Home Assistant WebSocket connection.
 
 ## WebSocket API
@@ -139,6 +140,72 @@ Errors: `invalid_task` (invalid value, unknown area or user, unsupported field i
 
 Each successful change, completion included, fires the `household_maintenance_updated` event on the Home Assistant bus with `{"action", "task_id"}`. Home Assistant only lets administrators subscribe to custom events with `subscribe_events`; non-admin clients use `household_maintenance/subscribe` instead.
 
+## Automations
+
+The integration sends no notification itself. It gives automations two actions and one sensor; reminders are automations you write from the sensor.
+
+### Actions
+
+| Action | Who | Fields | Effect |
+|---|---|---|---|
+| `household_maintenance.trigger` | administrators, and calls without a user (automations) | `task_id` (required) | Makes a `triggered` task due now. A task that is already pending keeps its original due date. |
+| `household_maintenance.complete` | any user, and calls without a user | `task_id` (required), `actual_minutes` (optional, integer 1–1440) | Records a completion, exactly like the `household_maintenance/complete` command. |
+
+- The `user_id` of the history entry is the user who called the action. It is null when the call comes from an automation, an NFC tag or a physical button, because those calls carry no user.
+- A script started from a dashboard by a non-admin user runs as that user, so `household_maintenance.trigger` is refused there; an automation runs without a user and is allowed.
+- An unknown `task_id`, or an invalid operation (triggering a task that is not `triggered`, completing a `once` task that is already done), makes the action fail with a readable validation error, and the automation step stops with that message in the log.
+- Each successful call fires `household_maintenance_updated` with `{"action", "task_id"}`, like the WebSocket commands.
+
+Task ids are UUIDs. They are returned by the `household_maintenance/list` command and appear in the `tasks` attribute of the sensor below while a task is due.
+
+### Due sensor
+
+`sensor.household_maintenance_due` (icon `mdi:broom`) belongs to the **Household Maintenance** service device.
+
+- **State:** the number of tasks that are `overdue` or `due_today`.
+- **`tasks` attribute:** the first three tasks of the [computed order](#computed-order) whose status is `overdue`, `due_today` or `upcoming`, each reduced to `id`, `title`, `status`, `due_at`, `area_id`, `estimated_minutes` and `concrete_risk`.
+- **Updates:** after every task change, at midnight in the Home Assistant time zone, and every 15 minutes, because statuses depend on the time.
+
+### Example: washing machine finished → trigger a task
+
+The examples use the classic automation syntax, which every supported Home Assistant version (2024.7 and later) accepts. Add them to `automations.yaml`, or paste them in the YAML mode of the automation editor without the leading `- `. Replace the entity ids and the task id with your own.
+
+```yaml
+- alias: Laundry finished, hang it out
+  trigger:
+    - platform: state
+      entity_id: sensor.washing_machine_status
+      to: "finished"
+  action:
+    - service: household_maintenance.trigger
+      data:
+        task_id: 3f0c6a52-8f1e-4c1a-9a43-2d2f7c4b9e10
+```
+
+The task (recurrence `triggered`) becomes `due_today`, appears in the sensor, and returns to `dormant` once someone completes it. Completing it from an NFC tag works the same way with a `tag` trigger and the `household_maintenance.complete` action.
+
+### Example: a reminder built from the sensor
+
+```yaml
+- alias: Household tasks reminder
+  trigger:
+    - platform: time
+      at: "18:30:00"
+  condition:
+    - condition: numeric_state
+      entity_id: sensor.household_maintenance_due
+      above: 0
+  action:
+    - service: notify.mobile_app_my_phone
+      data:
+        title: "{{ states('sensor.household_maintenance_due') }} household task(s) to do"
+        message: >-
+          {% for task in state_attr('sensor.household_maintenance_due', 'tasks')
+             if task.status != 'upcoming' %}{{ task.title }}{% if task.status == 'overdue' %} (overdue){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
+```
+
+The reminder runs at 18:30 only when at least one task is due and lists up to three of them in the computed order. Change the time, the condition or the `notify` target to suit your household.
+
 ## Development and verification
 
 The repository keeps the initial isolated prototype under `prototype/`; the Home Assistant runtime does **not** use its JSON file or HTTP demo API. Runtime data is owned by `homeassistant.helpers.storage.Store` under the integration storage key.
@@ -147,7 +214,7 @@ The repository keeps the initial isolated prototype under `prototype/`; the Home
 bash verify.sh
 ```
 
-`verify.sh` runs the unit tests (including `tests/test_model_v2.py`, which tests the Home Assistant-free task model in `model.py`), checks repository structure and Python/JavaScript syntax, and runs the legacy prototype regression tests. `.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store, then uses `scripts/verify_ha_runtime.py` to check the migration, the v2 WebSocket contract, the administrator/member permission split with a local non-admin user, and that tasks and completion history survive a restart.
+`verify.sh` runs the unit tests (including `tests/test_model_v2.py` and `tests/test_sensor_projection.py`, which test the Home Assistant-free task model and due-sensor projection in `model.py`), checks repository structure and Python/JavaScript syntax, and runs the legacy prototype regression tests. `.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store, then uses `scripts/verify_ha_runtime.py` to check the migration, the v2 WebSocket contract, the administrator/member permission split with a local non-admin user, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, and that tasks and completion history survive a restart.
 
 For a disposable Home Assistant development instance, copy the repository's `custom_components/household_maintenance` directory into that instance's `config/custom_components/`, start Home Assistant, add the integration through Settings, create a task in the panel, restart the disposable instance, and confirm the task remains. Do not test against a production Home Assistant instance.
 

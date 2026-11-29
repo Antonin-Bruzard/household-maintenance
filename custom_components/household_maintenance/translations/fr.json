@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Household Maintenance",
+        "description": "Configurer la liste locale des tâches du foyer."
+      }
+    },
+    "abort": {
+      "already_configured": "Household Maintenance est déjà configuré."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "due": {
+        "name": "Tâches dues",
+        "state_attributes": {
+          "tasks": {
+            "name": "Prochaines tâches"
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "trigger": {
+      "name": "Déclencher une tâche",
+      "description": "Rend une tâche déclenchée due maintenant, par exemple à la fin du lave-linge. Réservé aux administrateurs et aux automatisations.",
+      "fields": {
+        "task_id": {
+          "name": "ID de la tâche",
+          "description": "ID d'une tâche dont la récurrence est de type déclenchée."
+        }
+      }
+    },
+    "complete": {
+      "name": "Terminer une tâche",
+      "description": "Marque une tâche du foyer comme faite et l'enregistre dans son historique.",
+      "fields": {
+        "task_id": {
+          "name": "ID de la tâche",
+          "description": "ID de la tâche à terminer."
+        },
+        "actual_minutes": {
+          "name": "Durée réelle",
+          "description": "Temps réellement passé sur la tâche, de 1 à 1440 minutes (facultatif)."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "task_not_found": {
+      "message": "Tâche du foyer inconnue : {task_id}."
+    },
+    "invalid_operation": {
+      "message": "Opération invalide sur la tâche du foyer {task_id} : {error}."
+    }
+  }
+}
