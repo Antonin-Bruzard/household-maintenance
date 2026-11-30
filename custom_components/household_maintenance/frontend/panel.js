@@ -3,9 +3,15 @@
 // authenticated Home Assistant WebSocket connection (`hass`).
 //
 // Every user: task list (computed order or by due date), search, status and
-// area filters, details with history, "Fait" with an optional actual duration.
-// Administrators only (`hass.user.is_admin`): create, edit, trigger, delete.
-// The admin controls are not rendered at all for other users.
+// area filters, details with history, the Fait button with an optional duration,
+// and the recommendations of the tasks linked to a catalog template.
+// Administrators only (`hass.user.is_admin`): create, edit, trigger, delete,
+// the task catalog and its activation (single or grouped), and frequency
+// proposals. The admin controls are not rendered at all for other users.
+//
+// Every label goes through the I18N dictionary at the top of this file, in
+// French or English, chosen by `hass.locale.language` (any `fr*` gives French,
+// anything else English). Dates and numbers use the user's locale (`Intl`).
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const ALL_AREAS = "__all__";
@@ -13,90 +19,476 @@ const NO_AREA = "__none__";
 const ACTUAL_MINUTES = [1, 1440];
 const ESTIMATED_MINUTES = [1, 600];
 
-const STATUS_FILTERS = [
-  ["all", "Toutes sauf terminées"],
-  ["overdue", "En retard"],
-  ["due_today", "Aujourd'hui"],
-  ["upcoming", "Bientôt"],
-  ["scheduled", "Planifiées"],
-  ["unscheduled", "Sans échéance"],
-  ["dormant", "En attente de déclenchement"],
-  ["done", "Terminées"],
-];
-const STATUS_LABELS = {
-  overdue: "En retard",
-  due_today: "Aujourd'hui",
-  upcoming: "Bientôt",
-  scheduled: "Planifiée",
-  unscheduled: "Sans échéance",
-  dormant: "En attente",
-  done: "Terminée",
+const STATUS_VALUES = ["all", "overdue", "due_today", "upcoming", "scheduled", "unscheduled", "dormant", "done"];
+const SORT_VALUES = ["computed", "due"];
+const RECURRENCE_VALUES = ["interval", "once", "triggered"];
+const EFFORT_VALUES = ["low", "medium", "high"];
+const CATEGORY_VALUES = ["kitchen", "bathroom", "floors", "laundry", "waste", "outdoor", "equipment", "safety"];
+
+const I18N = {
+  fr: {
+    "app.title": "Maintenance",
+    "tab.tasks": "Tâches",
+    "tab.catalog": "Catalogue",
+    "tabs.aria": "Sections du panneau",
+
+    "search.placeholder": "Titre de la tâche",
+    "search.label": "Rechercher",
+    "filter.status": "Statut",
+    "filter.area": "Zone",
+    "filter.sort": "Tri",
+    "filters.aria": "Recherche et filtres",
+    "filter.allAreas": "Toutes les zones",
+    "filter.noArea": "Sans zone",
+    "filter.newTask": "Nouvelle tâche",
+    "list.aria": "Tâches",
+    "list.loading": "Chargement…",
+    "list.taskOne": "tâche",
+    "list.taskMany": "tâches",
+    "list.shownOne": "tâche affichée",
+    "list.shownMany": "tâches affichées",
+    "list.of": "sur",
+    "list.noMatch": "Aucune tâche ne correspond à la recherche.",
+    "list.noStatus": "Aucune tâche pour ce statut.",
+    "list.noArea": "Sans zone",
+    "list.estimated": "≈ {min} min",
+    "list.assignees": "Responsables : {names}",
+    "list.details": "Détails",
+    "list.hideDetails": "Masquer le détail",
+    "list.risk": "Risque concret",
+    "list.done": "Fait",
+    "list.minutesPlaceholder": "min",
+    "list.minutesAria": "Durée réelle en minutes pour « {title} » (facultatif)",
+    "list.doneAria": "Marquer « {title} » comme faite",
+    "list.doneComplete": "« {title} » marquée comme faite{minutes}.",
+    "list.minutesSuffix": " ({min} min)",
+    "list.minutesError": "Durée réelle : un nombre entier de minutes entre {min} et {max}, ou laisser vide.",
+    "list.dueNotTriggered": "Pas encore déclenchée",
+    "list.dueNoDue": "Sans échéance",
+    "list.dueDoneOn": "Terminée le {date}",
+    "list.dueDone": "Terminée",
+    "list.due": "Échéance : {date}",
+    "list.detailAria": "Détail de « {title} »",
+
+    "status.overdue": "En retard",
+    "status.due_today": "Aujourd'hui",
+    "status.upcoming": "Bientôt",
+    "status.scheduled": "Planifiée",
+    "status.unscheduled": "Sans échéance",
+    "status.dormant": "En attente",
+    "status.done": "Terminée",
+    "filter.status.all": "Toutes sauf terminées",
+    "filter.status.overdue": "En retard",
+    "filter.status.due_today": "Aujourd'hui",
+    "filter.status.upcoming": "Bientôt",
+    "filter.status.scheduled": "Planifiées",
+    "filter.status.unscheduled": "Sans échéance",
+    "filter.status.dormant": "En attente de déclenchement",
+    "filter.status.done": "Terminées",
+    "sort.computed": "Ordre recommandé",
+    "sort.due": "Par échéance",
+
+    "recurrence.interval": "Périodique (tous les N jours)",
+    "recurrence.once": "Une seule fois",
+    "recurrence.triggered": "Sur déclenchement",
+    "recurrence.daily": "Tous les jours",
+    "recurrence.everyDays": "Tous les {days} jours",
+
+    "effort.low": "Faible",
+    "effort.medium": "Moyen",
+    "effort.high": "Élevé",
+
+    "admin.trigger": "Déclencher",
+    "admin.triggerAria": "Déclencher « {title} » maintenant",
+    "admin.triggered": "« {title} » déclenchée : à faire aujourd'hui.",
+    "admin.edit": "Modifier",
+    "admin.editAria": "Modifier « {title} »",
+    "admin.delete": "Supprimer",
+    "admin.deleteAria": "Supprimer « {title} »",
+    "admin.deleteConfirm": "Supprimer « {title} » et tout son historique ? Cette action est définitive.",
+    "admin.deleted": "« {title} » supprimée.",
+
+    "detail.description": "Description",
+    "detail.recurrence": "Récurrence",
+    "detail.due": "Échéance",
+    "detail.notice": "Préavis",
+    "detail.estimated": "Durée estimée",
+    "detail.effort": "Effort",
+    "detail.area": "Zone",
+    "detail.assignees": "Responsables",
+    "detail.risk": "Risque concret",
+    "detail.lastDone": "Dernière réalisation",
+    "detail.dayOne": "jour",
+    "detail.dayMany": "jours",
+    "detail.unassigned": "Non attribuée",
+    "detail.never": "Jamais",
+    "detail.yes": "Oui",
+    "detail.no": "Non",
+    "detail.dash": "—",
+    "detail.history": "Historique",
+    "detail.noHistory": "Aucune réalisation enregistrée.",
+    "detail.by": "par {who}",
+    "detail.declared": "(déclarée)",
+    "detail.id": "Identifiant (automatisations)",
+    "detail.idAria": "Identifiant de « {title} »",
+    "detail.copy": "Copier",
+    "detail.copyAria": "Copier l'identifiant de « {title} »",
+    "detail.copied": "Identifiant copié.",
+    "detail.copyFail": "Copie impossible : sélectionnez l'identifiant et copiez-le.",
+
+    "rec.title": "Recommandations",
+    "rec.why": "Pourquoi",
+    "rec.steps": "Étapes",
+    "rec.materials": "Matériel",
+    "rec.precautions": "Précautions",
+
+    "form.title": "Titre",
+    "form.description": "Description",
+    "form.area": "Zone",
+    "form.recurrence": "Récurrence",
+    "form.days": "Tous les … jours",
+    "form.due": "Échéance",
+    "form.dueRequired": "Obligatoire pour une tâche périodique.",
+    "form.dueOptional": "Facultative.",
+    "form.triggeredHint": "Une tâche sur déclenchement n'a pas d'échéance : elle devient à faire quand on la déclenche.",
+    "form.notice": "Préavis (jours)",
+    "form.noticeHint": "Fenêtre « Bientôt » avant l'échéance.",
+    "form.estimated": "Durée estimée (min)",
+    "form.effort": "Effort",
+    "form.assignees": "Responsables (aucun = non attribuée)",
+    "form.noUsers": "Aucun utilisateur disponible.",
+    "form.usersUnavailable": "Liste des utilisateurs indisponible : les responsables ne seront pas modifiés.",
+    "form.risk": "Risque concret si elle n'est pas faite (sécurité, dégâts)",
+    "form.create": "Créer la tâche",
+    "form.save": "Enregistrer",
+    "form.cancel": "Annuler",
+    "form.editTitle": "Modifier la tâche",
+    "form.newTitle": "Nouvelle tâche",
+    "form.lastDone": "Dernière fois faite",
+    "form.lastDoneHint": "Facultative : ajoute une réalisation « déclarée » dans l'historique.",
+    "form.titleRequired": "Le titre est obligatoire.",
+    "form.recurrenceError": "Récurrence : un nombre entier de jours, au moins 1.",
+    "form.dueInvalid": "Échéance invalide.",
+    "form.dueRequiredInterval": "L'échéance est obligatoire pour une tâche périodique.",
+    "form.noticeError": "Préavis : un nombre entier de jours, 0 ou plus.",
+    "form.estimatedError": "Durée estimée : un nombre entier entre {min} et {max} minutes, ou vide.",
+    "form.noChange": "Aucune modification.",
+    "form.updated": "« {title} » mise à jour.",
+    "form.created": "« {title} » créée.",
+    "form.unknownArea": "Zone inconnue",
+    "form.optional": "facultatif",
+
+    "category.kitchen": "Cuisine",
+    "category.bathroom": "Salle de bain",
+    "category.floors": "Sols",
+    "category.laundry": "Linge",
+    "category.waste": "Déchets",
+    "category.outdoor": "Extérieur",
+    "category.equipment": "Équipement",
+    "category.safety": "Sécurité",
+
+    "catalog.search": "Titre du modèle",
+    "catalog.category": "Catégorie",
+    "catalog.allCategories": "Toutes les catégories",
+    "catalog.loading": "Chargement du catalogue…",
+    "catalog.noMatch": "Aucun modèle ne correspond à la recherche.",
+    "catalog.empty": "Le catalogue est vide.",
+    "catalog.active": "Actif ×{n}",
+    "catalog.activate": "Activer",
+    "catalog.selectMultiple": "Activer la sélection",
+    "catalog.why": "Pourquoi",
+    "catalog.steps": "Étapes",
+    "catalog.materials": "Matériel",
+    "catalog.precautions": "Précautions",
+    "catalog.frequency": "Fréquence conseillée",
+    "catalog.frequencyRange": "tous les {min} à {max} jours",
+    "catalog.effort": "Effort",
+    "catalog.duration": "Durée estimée",
+    "catalog.risk": "Risque concret",
+    "catalog.selectAria": "Sélectionner « {title} » pour une activation groupée",
+
+    "activate.title": "Activer le modèle",
+    "activate.area": "Zone",
+    "activate.due": "Échéance",
+    "activate.dueHint": "Laissée vide, la date est calculée automatiquement : dernière réalisation + fréquence, sinon maintenant pour un modèle à risque concret, sinon maintenant + fréquence.",
+    "activate.lastDone": "Dernière fois faite",
+    "activate.frequency": "Fréquence (jours)",
+    "activate.frequencyHint": "Conseillé : tous les {min} à {max} jours.",
+    "activate.titleLabel": "Titre",
+    "activate.estimated": "Durée estimée (min)",
+    "activate.assignees": "Responsables",
+    "activate.submit": "Activer",
+    "activate.alreadyActive": "Déjà actif dans {area}.",
+    "activate.success": "« {title} » activée.",
+    "activate.failure": "Activation refusée : aucune tâche créée.",
+
+    "group.title": "Activer {n} modèles",
+    "group.headingModel": "Modèle",
+    "group.headingArea": "Zone",
+    "group.headingDue": "Échéance",
+    "group.headingLastDone": "Dernière fois faite",
+    "group.headingFrequency": "Fréquence",
+    "group.submit": "Activer",
+    "group.success": "{n} tâches créées.",
+
+    "proposal.banner": "La fréquence conseillée est passée à {recommended} jours (actuellement {current}).",
+    "proposal.adopt": "Adopter",
+    "proposal.ignore": "Ignorer",
+    "proposal.adopted": "Fréquence mise à jour.",
+    "proposal.ignored": "Proposition ignorée.",
+
+    "notice.close": "Fermer",
+    "notice.closeAria": "Fermer le message",
+
+    "error.invalid_task": "Données refusées{detail}.",
+    "error.unauthorized": "Action réservée aux administrateurs de Home Assistant.",
+    "error.not_found": "Tâche introuvable : elle a peut-être été supprimée entre-temps.",
+    "error.not_loaded": "L'intégration Household Maintenance n'est pas configurée.",
+    "error.invalid_format": "Requête refusée par Home Assistant{detail}.",
+    "error.default": "Impossible de joindre Home Assistant{detail}.",
+  },
+  en: {
+    "app.title": "Maintenance",
+    "tab.tasks": "Tasks",
+    "tab.catalog": "Catalog",
+    "tabs.aria": "Panel sections",
+
+    "search.placeholder": "Task title",
+    "search.label": "Search",
+    "filter.status": "Status",
+    "filter.area": "Area",
+    "filter.sort": "Sort",
+    "filters.aria": "Search and filters",
+    "filter.allAreas": "All areas",
+    "filter.noArea": "No area",
+    "filter.newTask": "New task",
+    "list.aria": "Tasks",
+    "list.loading": "Loading…",
+    "list.taskOne": "task",
+    "list.taskMany": "tasks",
+    "list.shownOne": "task shown",
+    "list.shownMany": "tasks shown",
+    "list.of": "of",
+    "list.noMatch": "No task matches the search.",
+    "list.noStatus": "No task with this status.",
+    "list.noArea": "No area",
+    "list.estimated": "≈ {min} min",
+    "list.assignees": "Assignees: {names}",
+    "list.details": "Details",
+    "list.hideDetails": "Hide details",
+    "list.risk": "Concrete risk",
+    "list.done": "Done",
+    "list.minutesPlaceholder": "min",
+    "list.minutesAria": "Actual duration in minutes for “{title}” (optional)",
+    "list.doneAria": "Mark “{title}” as done",
+    "list.doneComplete": "“{title}” marked as done{minutes}.",
+    "list.minutesSuffix": " ({min} min)",
+    "list.minutesError": "Actual duration: a whole number of minutes between {min} and {max}, or leave empty.",
+    "list.dueNotTriggered": "Not triggered yet",
+    "list.dueNoDue": "No due date",
+    "list.dueDoneOn": "Done on {date}",
+    "list.dueDone": "Done",
+    "list.due": "Due: {date}",
+    "list.detailAria": "Detail of “{title}”",
+
+    "status.overdue": "Overdue",
+    "status.due_today": "Due today",
+    "status.upcoming": "Upcoming",
+    "status.scheduled": "Scheduled",
+    "status.unscheduled": "No due date",
+    "status.dormant": "Dormant",
+    "status.done": "Done",
+    "filter.status.all": "All but done",
+    "filter.status.overdue": "Overdue",
+    "filter.status.due_today": "Due today",
+    "filter.status.upcoming": "Upcoming",
+    "filter.status.scheduled": "Scheduled",
+    "filter.status.unscheduled": "No due date",
+    "filter.status.dormant": "Waiting to trigger",
+    "filter.status.done": "Done",
+    "sort.computed": "Recommended order",
+    "sort.due": "By due date",
+
+    "recurrence.interval": "Periodic (every N days)",
+    "recurrence.once": "Once",
+    "recurrence.triggered": "On trigger",
+    "recurrence.daily": "Every day",
+    "recurrence.everyDays": "Every {days} days",
+
+    "effort.low": "Low",
+    "effort.medium": "Medium",
+    "effort.high": "High",
+
+    "admin.trigger": "Trigger",
+    "admin.triggerAria": "Trigger “{title}” now",
+    "admin.triggered": "“{title}” triggered: due today.",
+    "admin.edit": "Edit",
+    "admin.editAria": "Edit “{title}”",
+    "admin.delete": "Delete",
+    "admin.deleteAria": "Delete “{title}”",
+    "admin.deleteConfirm": "Delete “{title}” and all its history? This cannot be undone.",
+    "admin.deleted": "“{title}” deleted.",
+
+    "detail.description": "Description",
+    "detail.recurrence": "Recurrence",
+    "detail.due": "Due",
+    "detail.notice": "Advance notice",
+    "detail.estimated": "Estimated duration",
+    "detail.effort": "Effort",
+    "detail.area": "Area",
+    "detail.assignees": "Assignees",
+    "detail.risk": "Concrete risk",
+    "detail.lastDone": "Last completion",
+    "detail.dayOne": "day",
+    "detail.dayMany": "days",
+    "detail.unassigned": "Unassigned",
+    "detail.never": "Never",
+    "detail.yes": "Yes",
+    "detail.no": "No",
+    "detail.dash": "—",
+    "detail.history": "History",
+    "detail.noHistory": "No completion recorded.",
+    "detail.by": "by {who}",
+    "detail.declared": "(declared)",
+    "detail.id": "Identifier (automations)",
+    "detail.idAria": "Identifier of “{title}”",
+    "detail.copy": "Copy",
+    "detail.copyAria": "Copy the identifier of “{title}”",
+    "detail.copied": "Identifier copied.",
+    "detail.copyFail": "Copy failed: select the identifier and copy it.",
+
+    "rec.title": "Recommendations",
+    "rec.why": "Why",
+    "rec.steps": "Steps",
+    "rec.materials": "Materials",
+    "rec.precautions": "Precautions",
+
+    "form.title": "Title",
+    "form.description": "Description",
+    "form.area": "Area",
+    "form.recurrence": "Recurrence",
+    "form.days": "Every … days",
+    "form.due": "Due date",
+    "form.dueRequired": "Required for a periodic task.",
+    "form.dueOptional": "Optional.",
+    "form.triggeredHint": "A triggered task has no due date: it becomes due when triggered.",
+    "form.notice": "Advance notice (days)",
+    "form.noticeHint": "“Upcoming” window before the due date.",
+    "form.estimated": "Estimated duration (min)",
+    "form.effort": "Effort",
+    "form.assignees": "Assignees (none = unassigned)",
+    "form.noUsers": "No user available.",
+    "form.usersUnavailable": "User list unavailable: assignees will not be changed.",
+    "form.risk": "Concrete risk if not done (safety, damage)",
+    "form.create": "Create task",
+    "form.save": "Save",
+    "form.cancel": "Cancel",
+    "form.editTitle": "Edit task",
+    "form.newTitle": "New task",
+    "form.lastDone": "Last time done",
+    "form.lastDoneHint": "Optional: adds a “declared” completion to the history.",
+    "form.titleRequired": "The title is required.",
+    "form.recurrenceError": "Recurrence: a whole number of days, at least 1.",
+    "form.dueInvalid": "Invalid due date.",
+    "form.dueRequiredInterval": "The due date is required for a periodic task.",
+    "form.noticeError": "Advance notice: a whole number of days, 0 or more.",
+    "form.estimatedError": "Estimated duration: a whole number between {min} and {max} minutes, or empty.",
+    "form.noChange": "No changes.",
+    "form.updated": "“{title}” updated.",
+    "form.created": "“{title}” created.",
+    "form.unknownArea": "Unknown area",
+    "form.optional": "optional",
+
+    "category.kitchen": "Kitchen",
+    "category.bathroom": "Bathroom",
+    "category.floors": "Floors",
+    "category.laundry": "Laundry",
+    "category.waste": "Waste",
+    "category.outdoor": "Outdoor",
+    "category.equipment": "Equipment",
+    "category.safety": "Safety",
+
+    "catalog.search": "Template title",
+    "catalog.category": "Category",
+    "catalog.allCategories": "All categories",
+    "catalog.loading": "Loading catalog…",
+    "catalog.noMatch": "No template matches the search.",
+    "catalog.empty": "The catalog is empty.",
+    "catalog.active": "Active ×{n}",
+    "catalog.activate": "Activate",
+    "catalog.selectMultiple": "Activate selection",
+    "catalog.why": "Why",
+    "catalog.steps": "Steps",
+    "catalog.materials": "Materials",
+    "catalog.precautions": "Precautions",
+    "catalog.frequency": "Recommended frequency",
+    "catalog.frequencyRange": "every {min} to {max} days",
+    "catalog.effort": "Effort",
+    "catalog.duration": "Estimated duration",
+    "catalog.risk": "Concrete risk",
+    "catalog.selectAria": "Select “{title}” for grouped activation",
+
+    "activate.title": "Activate template",
+    "activate.area": "Area",
+    "activate.due": "Due date",
+    "activate.dueHint": "Left empty, the date is computed automatically: last completion + frequency, otherwise now for a concrete-risk template, otherwise now + frequency.",
+    "activate.lastDone": "Last time done",
+    "activate.frequency": "Frequency (days)",
+    "activate.frequencyHint": "Recommended: every {min} to {max} days.",
+    "activate.titleLabel": "Title",
+    "activate.estimated": "Estimated duration (min)",
+    "activate.assignees": "Assignees",
+    "activate.submit": "Activate",
+    "activate.alreadyActive": "Already active in {area}.",
+    "activate.success": "“{title}” activated.",
+    "activate.failure": "Activation refused: no task was created.",
+
+    "group.title": "Activate {n} templates",
+    "group.headingModel": "Template",
+    "group.headingArea": "Area",
+    "group.headingDue": "Due date",
+    "group.headingLastDone": "Last time done",
+    "group.headingFrequency": "Frequency",
+    "group.submit": "Activate",
+    "group.success": "{n} tasks created.",
+
+    "proposal.banner": "The recommended frequency is now {recommended} days (currently {current}).",
+    "proposal.adopt": "Adopt",
+    "proposal.ignore": "Ignore",
+    "proposal.adopted": "Frequency updated.",
+    "proposal.ignored": "Proposal dismissed.",
+
+    "notice.close": "Close",
+    "notice.closeAria": "Close message",
+
+    "error.invalid_task": "Data rejected{detail}.",
+    "error.unauthorized": "Reserved for Home Assistant administrators.",
+    "error.not_found": "Task not found: it may have been deleted since.",
+    "error.not_loaded": "The Household Maintenance integration is not configured.",
+    "error.invalid_format": "Request rejected by Home Assistant{detail}.",
+    "error.default": "Cannot reach Home Assistant{detail}.",
+  },
 };
-const SORTS = [
-  ["computed", "Ordre recommandé"],
-  ["due", "Par échéance"],
-];
-const RECURRENCES = [
-  ["interval", "Périodique (tous les N jours)"],
-  ["once", "Une seule fois"],
-  ["triggered", "Sur déclenchement"],
-];
-const EFFORTS = [
-  ["low", "Faible"],
-  ["medium", "Moyen"],
-  ["high", "Élevé"],
-];
-const EFFORT_LABELS = Object.fromEntries(EFFORTS);
 
 // --------------------------------------------------------------------------
 // Helpers
 // --------------------------------------------------------------------------
 
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value === undefined || value === null || value === false) continue;
-    if (key.startsWith("on") && typeof value === "function") el.addEventListener(key.slice(2), value);
-    else if (key === "class") el.className = value;
-    else if (key === "text") el.textContent = value;
-    else if (key.includes("-") || !(key in el)) el.setAttribute(key, value === true ? "" : value);
-    else el[key] = value;
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child !== null && child !== undefined && child !== false) el.append(child);
-  }
-  return el;
+function lang(hass) {
+  const value = (hass && hass.locale && hass.locale.language) || (hass && hass.language) || "";
+  return String(value).toLowerCase().startsWith("fr") ? "fr" : "en";
 }
 
-// A field with its own <label for> so the accessible name is the label only;
-// the hint is announced as a description.
-function labelled(id, text, control, hint, className = "field") {
-  control.id = id;
-  let hintEl = null;
-  if (hint) {
-    hintEl = typeof hint === "string" ? h("span", { class: "hint", text: hint }) : hint;
-    hintEl.id = `${id}-hint`;
-    control.setAttribute("aria-describedby", hintEl.id);
+function tr(hass, key, params) {
+  const dict = I18N[lang(hass)] || I18N.fr;
+  let text = dict[key];
+  if (text === undefined) text = key;
+  if (params) {
+    for (const [name, value] of Object.entries(params)) {
+      text = text.split(`{${name}}`).join(String(value));
+    }
   }
-  return h("div", { class: className }, h("label", { htmlFor: id, text }), control, hintEl);
-}
-
-function errorText(err) {
-  const detail = err && err.message ? ` (${err.message})` : "";
-  switch (err && err.code) {
-    case "invalid_task":
-      return `Données refusées${detail}.`;
-    case "unauthorized":
-      return "Action réservée aux administrateurs de Home Assistant.";
-    case "not_found":
-      return "Tâche introuvable : elle a peut-être été supprimée entre-temps.";
-    case "not_loaded":
-      return "L'intégration Household Maintenance n'est pas configurée.";
-    case "invalid_format":
-      return `Requête refusée par Home Assistant${detail}.`;
-    default:
-      return `Impossible de joindre Home Assistant${detail}.`;
-  }
+  return text;
 }
 
 function language(hass) {
@@ -104,7 +496,6 @@ function language(hass) {
 }
 
 function timeZone(hass) {
-  // "server" follows the Home Assistant time zone; otherwise the browser's.
   const pref = hass && hass.locale && hass.locale.time_zone;
   return pref === "server" && hass.config && hass.config.time_zone ? hass.config.time_zone : undefined;
 }
@@ -122,6 +513,48 @@ function formatDate(hass, value, withTime = true) {
   }
 }
 
+function formatNumber(hass, value) {
+  try {
+    return new Intl.NumberFormat(language(hass)).format(value);
+  } catch (_) {
+    return String(value);
+  }
+}
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("on") && typeof value === "function") el.addEventListener(key.slice(2), value);
+    else if (key === "class") el.className = value;
+    else if (key === "text") el.textContent = value;
+    else if (key.includes("-") || !(key in el)) el.setAttribute(key, value === true ? "" : value);
+    else el[key] = value;
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child !== null && child !== undefined && child !== false) el.append(child);
+  }
+  return el;
+}
+
+function labelled(id, text, control, hint, className = "field") {
+  control.id = id;
+  let hintEl = null;
+  if (hint) {
+    hintEl = typeof hint === "string" ? h("span", { class: "hint", text: hint }) : hint;
+    hintEl.id = `${id}-hint`;
+    control.setAttribute("aria-describedby", hintEl.id);
+  }
+  return h("div", { class: className }, h("label", { htmlFor: id, text }), control, hintEl);
+}
+
+function errorText(err, t) {
+  const detail = err && err.message ? ` (${err.message})` : "";
+  const code = err && err.code;
+  const key = code && I18N.fr[`error.${code}`] ? `error.${code}` : "error.default";
+  return t(key, { detail });
+}
+
 function toLocalInput(value) {
   if (!value) return "";
   const date = new Date(value);
@@ -136,7 +569,6 @@ function fromLocalInput(value) {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-// Returns {value} (null when empty) or {error: true}.
 function parseInteger(raw, min, max) {
   const text = String(raw === undefined || raw === null ? "" : raw).trim();
   if (!text) return { value: null };
@@ -154,13 +586,13 @@ function plural(count, one, many) {
   return `${count} ${count > 1 ? many : one}`;
 }
 
-function recurrenceText(recurrence) {
+function recurrenceText(recurrence, t) {
   if (!recurrence) return "";
   if (recurrence.type === "interval") {
-    return recurrence.days === 1 ? "Tous les jours" : `Tous les ${recurrence.days} jours`;
+    return recurrence.days === 1 ? t("recurrence.daily") : t("recurrence.everyDays", { days: recurrence.days });
   }
-  if (recurrence.type === "once") return "Une seule fois";
-  if (recurrence.type === "triggered") return "Sur déclenchement";
+  if (recurrence.type === "once") return t("recurrence.once");
+  if (recurrence.type === "triggered") return t("recurrence.triggered");
   return recurrence.type;
 }
 
@@ -187,6 +619,19 @@ const STYLE = `
   .topbar button {
     background: transparent; color: inherit; border: 1px solid currentColor;
   }
+  .tabs {
+    display: flex; gap: 4px; padding: 0 12px; margin: 0;
+    background: var(--card-background-color, #fff);
+    border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+    position: sticky; top: 56px; z-index: 1;
+  }
+  .tabs button.tab {
+    background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 0;
+    min-height: 44px; padding: 0 16px; font-weight: 500; color: var(--secondary-text-color, #616161);
+  }
+  .tabs button.tab[aria-selected="true"] {
+    color: var(--primary-text-color, #212121); border-bottom-color: var(--primary-color, #03a9f4); font-weight: 600;
+  }
   main { max-width: 960px; margin: 0 auto; padding: 16px; }
   .filters {
     display: grid; gap: 12px;
@@ -210,8 +655,6 @@ const STYLE = `
     color: var(--primary-text-color, #212121); background: transparent;
     border: 1px solid var(--secondary-text-color, #616161);
   }
-  /* Text stays in the theme's text color: white on the default HA blue or
-     red text on white would fall below WCAG AA contrast. */
   button.primary {
     border: 2px solid var(--primary-color, #03a9f4);
     background: rgba(3, 169, 244, 0.16);
@@ -224,7 +667,7 @@ const STYLE = `
   .notice { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; display: flex; gap: 8px; align-items: center; }
   .notice:empty { display: none; }
   .notice.success { background: rgba(67, 160, 71, 0.14); border: 1px solid var(--success-color, #43a047); }
-  .notice.error { background: rgba(219, 68, 55, 0.12); border: 1px solid var(--error-color, #db4437); }
+  .notice.error { background: rgba(219, 68, 55, 0.12); border: 1px solid var(--error-color, #43a047); border-color: var(--error-color, #db4437); }
   .notice span { flex: 1; }
   .notice button { min-height: 32px; padding: 2px 10px; }
   .summary { margin: 16px 2px 8px; color: var(--secondary-text-color, #616161); font-size: 14px; }
@@ -244,6 +687,8 @@ const STYLE = `
   }
   .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--status-color); }
   .badge.risk { --status-color: var(--error-color, #db4437); }
+  .badge.active { --status-color: var(--success-color, #43a047); }
+  .badge.category { --status-color: var(--disabled-text-color, #9e9e9e); }
   .meta { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--secondary-text-color, #616161); font-size: 14px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
   .done-group { display: inline-flex; gap: 6px; align-items: center; }
@@ -256,7 +701,14 @@ const STYLE = `
   .id-group { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .id-group input { width: auto; min-width: 0; flex: 1 1 18ch; font-family: var(--code-font-family, monospace); font-size: 13px; }
   .detail h3 { font-size: 15px; margin: 14px 0 6px; font-weight: 500; }
-  .detail ol { margin: 0; padding-left: 20px; }
+  .detail ol, .detail ul { margin: 0; padding-left: 20px; }
+  .proposal-banner {
+    margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid var(--warning-color, #ffa600);
+    background: rgba(255, 166, 0, 0.12);
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  }
+  .proposal-banner span { flex: 1; min-width: 200px; }
   .empty, .error-box { padding: 24px; text-align: center; border-radius: 12px; background: var(--card-background-color, #fff); }
   .error-box { border: 1px solid var(--error-color, #db4437); }
   [data-status="overdue"] { --status-color: var(--error-color, #db4437); }
@@ -265,7 +717,7 @@ const STYLE = `
   [data-status="scheduled"] { --status-color: var(--success-color, #43a047); }
   [data-status="unscheduled"], [data-status="dormant"], [data-status="done"] { --status-color: var(--disabled-text-color, #9e9e9e); }
   dialog {
-    width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 24px);
+    width: min(680px, calc(100vw - 24px)); max-height: calc(100vh - 24px);
     padding: 0; border: none; border-radius: 16px;
     background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121);
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
@@ -282,12 +734,42 @@ const STYLE = `
   .form-error:empty { display: none; }
   .form-buttons { display: flex; justify-content: flex-end; gap: 8px; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* Catalog */
+  .catalog { display: flex; flex-direction: column; gap: 12px; }
+  .catalog-filters { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; padding: 12px; border-radius: 12px; background: var(--card-background-color, #fff); border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .catalog-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  ul.catalog-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  li.template-card { padding: 14px; border-radius: 12px; background: var(--card-background-color, #fff); border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .template-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+  .template-head h2 { margin: 0; font-size: 18px; font-weight: 500; flex: 1; }
+  .rec-block h3 { font-size: 15px; margin: 12px 0 4px; font-weight: 500; }
+  .rec-block p, .rec-block li { font-size: 14px; }
+  .precautions {
+    margin-top: 8px; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid var(--warning-color, #ffa600); border-left: 6px solid var(--warning-color, #ffa600);
+    background: rgba(255, 166, 0, 0.1);
+  }
+  .precautions h3 { margin: 0 0 4px; }
+  .precautions ul { margin: 0; padding-left: 20px; }
+  .tpl-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .warning-inline { color: var(--warning-color, #b26a00); font-size: 13px; }
+  .activate-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .activate-table th, .activate-table td { padding: 8px 6px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .activate-table th { color: var(--secondary-text-color, #616161); font-weight: 500; }
+  .activate-table input, .activate-table select { min-width: 0; font-size: 14px; }
+  .activate-table .model-name { font-weight: 500; }
+
   @media (max-width: 720px) {
     main { padding: 12px; }
-    .filters { grid-template-columns: 1fr 1fr; }
+    .filters, .catalog-filters { grid-template-columns: 1fr 1fr; }
     .filters .search { grid-column: 1 / -1; }
     .row { grid-template-columns: 1fr; }
     .admin-actions { margin-left: 0; }
+    .activate-table th, .activate-table td { display: block; width: 100%; }
+    .activate-table thead { display: none; }
+    .activate-table tr { display: block; margin-bottom: 10px; }
+    .activate-table td::before { content: attr(data-label); font-weight: 500; display: block; color: var(--secondary-text-color, #616161); font-size: 12px; }
   }
 `;
 
@@ -311,18 +793,33 @@ class HouseholdMaintenancePanel extends HTMLElement {
     this._users = null;
     this._seq = 0;
     this._started = false;
+    this._tab = "tasks";
+    this._catalog = [];
+    this._catalogLoaded = false;
+    this._catalogError = "";
+    this._catalogCategory = "all";
+    this._catalogQuery = "";
+    this._catalogSelected = new Set();
+    this._t = (key, params) => tr(this._hass, key, params);
   }
 
   set hass(hass) {
     const previous = this._hass;
+    const previousLang = previous ? lang(previous) : null;
     this._hass = hass;
-    if (!this._list) this._renderShell();
+    const currentLang = lang(hass);
+    if (!this._list || previousLang !== currentLang) {
+      this._renderShell();
+      this._renderTab();
+    }
     if (!previous || previous.areas !== hass.areas) this._renderAreaFilter();
     if (!previous || Boolean(previous.user && previous.user.is_admin) !== this._isAdmin()) {
       this._renderToolbar();
+      this._renderTab();
       this._loadUsers();
       this._renderList();
     }
+    if (!previous || previousLang !== currentLang) this._loadCatalog();
     if (this._menuButton) this._menuButton.hass = hass;
     if (this.isConnected) this._start();
   }
@@ -359,7 +856,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     this._started = true;
     this._subscribe();
     this._refresh();
-    // Statuses depend on the clock (upcoming → due today → overdue).
+    this._loadCatalog();
     this._timer = setInterval(() => this._refresh(), REFRESH_INTERVAL_MS);
   }
 
@@ -382,7 +879,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
       });
       this._unsubscribe = pending;
       pending.catch(() => {
-        // The periodic refresh still keeps the list current.
         if (this._unsubscribe === pending) this._unsubscribe = null;
       });
     } catch (_) {
@@ -405,21 +901,38 @@ class HouseholdMaintenancePanel extends HTMLElement {
       this._loadError = "";
     } catch (err) {
       if (seq !== this._seq) return;
-      this._loadError = errorText(err);
+      this._loadError = errorText(err, this._t);
     }
     this._loaded = true;
     this._renderList();
   }
 
+  async _loadCatalog() {
+    if (!this._hass) return;
+    try {
+      const result = await this._hass.callWS({
+        type: "household_maintenance/catalog",
+        language: this._hass.locale ? this._hass.locale.language : undefined,
+      });
+      this._catalog = (result && result.templates) || [];
+      this._catalogError = "";
+    } catch (err) {
+      this._catalog = [];
+      this._catalogError = errorText(err, this._t);
+    }
+    this._catalogLoaded = true;
+    this._renderCatalogList();
+    this._renderList();
+  }
+
   async _loadUsers() {
-    // `config/auth/list` is admin-only: never requested for other users.
     if (!this._isAdmin() || this._users || this._usersLoading) return;
     this._usersLoading = true;
     try {
       const users = await this._hass.callWS({ type: "config/auth/list" });
       this._users = (users || [])
         .filter((user) => user.is_active !== false && !user.system_generated)
-        .sort((a, b) => String(a.name).localeCompare(String(b.name), "fr"));
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), lang(this._hass)));
       this._renderList();
     } catch (_) {
       this._users = null;
@@ -435,7 +948,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       this._scheduleRefresh(0);
       return { ok: true, result };
     } catch (err) {
-      return { ok: false, error: errorText(err) };
+      return { ok: false, error: errorText(err, this._t) };
     }
   }
 
@@ -445,7 +958,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const areas = (this._hass && this._hass.areas) || {};
     return Object.values(areas)
       .map((area) => ({ id: area.area_id, name: area.name || area.area_id }))
-      .sort((a, b) => a.name.localeCompare(b.name, "fr"));
+      .sort((a, b) => a.name.localeCompare(b.name, lang(this._hass)));
   }
 
   _areaName(areaId) {
@@ -478,6 +991,30 @@ class HouseholdMaintenancePanel extends HTMLElement {
     });
   }
 
+  _templateById(id) {
+    return this._catalog.find((template) => template.id === id);
+  }
+
+  // ---- tabs --------------------------------------------------------------
+
+  _setTab(tab) {
+    if (tab === "catalog" && !this._isAdmin()) return;
+    this._tab = tab;
+    this._renderTab();
+  }
+
+  _renderTab() {
+    if (!this._tabBar) return;
+    this._tabTasks.setAttribute("aria-selected", this._tab === "tasks" ? "true" : "false");
+    this._tabCatalog.hidden = !this._isAdmin();
+    this._tabCatalog.setAttribute("aria-selected", this._tab === "catalog" ? "true" : "false");
+    if (!this._isAdmin() && this._tab === "catalog") this._tab = "tasks";
+    this._tasksSection.hidden = this._tab !== "tasks";
+    this._catalogSection.hidden = this._tab !== "catalog";
+    if (this._tab === "catalog") this._renderCatalogList();
+    else this._renderList();
+  }
+
   // ---- rendering -----------------------------------------------------------
 
   _renderShell() {
@@ -486,7 +1023,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     this._toolbarActions = h("div", { class: "toolbar-actions" });
     this._search = h("input", {
       type: "search",
-      placeholder: "Titre de la tâche",
+      placeholder: this._t("search.placeholder"),
       oninput: (ev) => {
         this._query = ev.target.value;
         this._renderList();
@@ -500,7 +1037,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
           this._refresh();
         },
       },
-      STATUS_FILTERS.map(([value, label]) => h("option", { value, text: label, selected: value === this._status })),
+      STATUS_VALUES.map((value) => h("option", { value, text: this._t(`filter.status.${value}`), selected: value === this._status })),
     );
     this._areaSelect = h("select", {
       onchange: (ev) => {
@@ -516,53 +1053,98 @@ class HouseholdMaintenancePanel extends HTMLElement {
           this._refresh();
         },
       },
-      SORTS.map(([value, label]) => h("option", { value, text: label, selected: value === this._sort })),
+      SORT_VALUES.map((value) => h("option", { value, text: this._t(`sort.${value}`), selected: value === this._sort })),
     );
     this._notice = h("div", { class: "notice", role: "status", "aria-live": "polite" });
     this._summary = h("p", { class: "summary", "aria-live": "polite" });
-    this._list = h("ul", { class: "tasks", "aria-label": "Tâches" });
+    this._list = h("ul", { class: "tasks", "aria-label": this._t("list.aria") });
     this._dialog = h("dialog", { "aria-labelledby": "hm-form-title" });
     this._dialog.addEventListener("close", () => this._dialog.replaceChildren());
 
+    this._tabTasks = h("button", { class: "tab", role: "tab", type: "button", text: this._t("tab.tasks"), onclick: () => this._setTab("tasks") });
+    this._tabCatalog = h("button", { class: "tab", role: "tab", type: "button", text: this._t("tab.catalog"), onclick: () => this._setTab("catalog") });
+    this._tabBar = h("nav", { class: "tabs", role: "tablist", "aria-label": this._t("tabs.aria") }, this._tabTasks, this._tabCatalog);
+
+    // Catalog controls (admin only section).
+    this._catalogSearch = h("input", {
+      type: "search",
+      placeholder: this._t("catalog.search"),
+      oninput: (ev) => {
+        this._catalogQuery = ev.target.value;
+        this._renderCatalogList();
+      },
+    });
+    this._catalogCategorySelect = h(
+      "select",
+      {
+        onchange: (ev) => {
+          this._catalogCategory = ev.target.value;
+          this._renderCatalogList();
+        },
+      },
+      h("option", { value: "all", text: this._t("catalog.allCategories"), selected: this._catalogCategory === "all" }),
+      CATEGORY_VALUES.map((value) => h("option", { value, text: this._t(`category.${value}`), selected: value === this._catalogCategory })),
+    );
+    this._catalogSelectBtn = h("button", { type: "button", class: "primary", text: this._t("catalog.selectMultiple"), onclick: () => this._openGroupActivation() });
+    this._catalogList = h("ul", { class: "catalog-list" });
+
+    this._tasksSection = h(
+      "section",
+      {},
+      h(
+        "section",
+        { class: "filters", "aria-label": this._t("filters.aria") },
+        labelled("hm-search", this._t("search.label"), this._search, null, "field search"),
+        labelled("hm-status", this._t("filter.status"), this._statusSelect),
+        labelled("hm-area", this._t("filter.area"), this._areaSelect),
+        labelled("hm-sort", this._t("filter.sort"), this._sortSelect),
+      ),
+      this._notice,
+      this._summary,
+      this._list,
+    );
+    this._catalogSection = h(
+      "section",
+      { class: "catalog" },
+      h(
+        "section",
+        { class: "catalog-filters" },
+        labelled("hm-cat-search", this._t("search.label"), this._catalogSearch, null, "field search"),
+        labelled("hm-cat-category", this._t("catalog.category"), this._catalogCategorySelect),
+      ),
+      h("div", { class: "catalog-toolbar" }, this._catalogSelectBtn),
+      this._catalogList,
+    );
+
     this.shadowRoot.replaceChildren(
       h("style", { text: STYLE }),
-      h("header", { class: "topbar" }, this._menuButton, h("h1", { text: "Maintenance" }), this._toolbarActions),
-      h(
-        "main",
-        {},
-        h(
-          "section",
-          { class: "filters", "aria-label": "Recherche et filtres" },
-          labelled("hm-search", "Rechercher", this._search, null, "field search"),
-          labelled("hm-status", "Statut", this._statusSelect),
-          labelled("hm-area", "Zone", this._areaSelect),
-          labelled("hm-sort", "Tri", this._sortSelect),
-        ),
-        this._notice,
-        this._summary,
-        this._list,
-      ),
+      h("header", { class: "topbar" }, this._menuButton, h("h1", { text: this._t("app.title") }), this._toolbarActions),
+      this._tabBar,
+      h("main", {}, this._tasksSection, this._catalogSection),
       this._dialog,
     );
+    this._renderAreaFilter();
+    this._renderToolbar();
   }
 
   _renderToolbar() {
     this._toolbarActions.replaceChildren();
     if (this._isAdmin()) {
       this._toolbarActions.append(
-        h("button", { type: "button", text: "Nouvelle tâche", onclick: () => this._openForm(null) }),
+        h("button", { type: "button", text: this._t("filter.newTask"), onclick: () => this._openForm(null) }),
       );
     }
   }
 
   _renderAreaFilter() {
+    if (!this._areaSelect) return;
     const areas = this._areas();
     if (this._area !== ALL_AREAS && this._area !== NO_AREA && !areas.some((a) => a.id === this._area)) {
       this._area = ALL_AREAS;
     }
     this._areaSelect.replaceChildren(
-      h("option", { value: ALL_AREAS, text: "Toutes les zones", selected: this._area === ALL_AREAS }),
-      h("option", { value: NO_AREA, text: "Sans zone", selected: this._area === NO_AREA }),
+      h("option", { value: ALL_AREAS, text: this._t("filter.allAreas"), selected: this._area === ALL_AREAS }),
+      h("option", { value: NO_AREA, text: this._t("filter.noArea"), selected: this._area === NO_AREA }),
       ...areas.map((area) => h("option", { value: area.id, text: area.name, selected: this._area === area.id })),
     );
     this._renderList();
@@ -573,7 +1155,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     this._notice.className = `notice ${kind}`;
     this._notice.replaceChildren(
       h("span", { text }),
-      h("button", { type: "button", text: "Fermer", "aria-label": "Fermer le message", onclick: () => this._notice.replaceChildren() }),
+      h("button", { type: "button", text: this._t("notice.close"), "aria-label": this._t("notice.closeAria"), onclick: () => this._notice.replaceChildren() }),
     );
     if (kind === "success") this._noticeTimer = setTimeout(() => this._notice.replaceChildren(), 6000);
   }
@@ -586,7 +1168,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const visible = this._visibleTasks();
 
     if (!this._loaded) {
-      this._summary.textContent = "Chargement…";
+      this._summary.textContent = this._t("list.loading");
       this._list.replaceChildren();
       return;
     }
@@ -596,12 +1178,14 @@ class HouseholdMaintenancePanel extends HTMLElement {
       return;
     }
     const filtered = visible.length !== this._tasks.length;
+    const shownWord = plural(visible.length, this._t("list.shownOne"), this._t("list.shownMany"));
+    const allWord = plural(visible.length, this._t("list.taskOne"), this._t("list.taskMany"));
     this._summary.textContent = filtered
-      ? `${plural(visible.length, "tâche affichée", "tâches affichées")} sur ${this._tasks.length}`
-      : plural(visible.length, "tâche", "tâches");
+      ? `${shownWord} ${this._t("list.of")} ${formatNumber(this._hass, this._tasks.length)}`
+      : allWord;
     if (!visible.length) {
       this._list.replaceChildren(
-        h("li", { class: "empty", text: this._tasks.length ? "Aucune tâche ne correspond à la recherche." : "Aucune tâche pour ce statut." }),
+        h("li", { class: "empty", text: this._tasks.length ? this._t("list.noMatch") : this._t("list.noStatus") }),
       );
       return;
     }
@@ -615,18 +1199,38 @@ class HouseholdMaintenancePanel extends HTMLElement {
   _dueText(task) {
     switch (task.status) {
       case "dormant":
-        return "Pas encore déclenchée";
+        return this._t("list.dueNotTriggered");
       case "unscheduled":
-        return "Sans échéance";
+        return this._t("list.dueNoDue");
       case "done":
-        return task.done_at ? `Terminée le ${formatDate(this._hass, task.done_at)}` : "Terminée";
+        return task.done_at ? this._t("list.dueDoneOn", { date: formatDate(this._hass, task.done_at) }) : this._t("list.dueDone");
       default:
-        return task.due_at ? `Échéance : ${formatDate(this._hass, task.due_at)}` : "Sans échéance";
+        return task.due_at ? this._t("list.due", { date: formatDate(this._hass, task.due_at) }) : this._t("list.dueNoDue");
     }
   }
 
   _assigneeNames(task, names) {
     return (task.assignees || []).map((id) => names.get(id)).filter(Boolean);
+  }
+
+  _proposalBanner(task) {
+    if (!this._isAdmin() || !task.frequency_proposal) return null;
+    const proposal = task.frequency_proposal;
+    const current = task.recurrence && task.recurrence.days;
+    const answer = async (accept) => {
+      const outcome = await this._call(
+        { type: "household_maintenance/frequency_proposal", task_id: task.id, accept },
+        this._t(accept ? "proposal.adopted" : "proposal.ignored"),
+      );
+      if (!outcome.ok) this._showNotice(outcome.error, "error");
+    };
+    return h(
+      "div",
+      { class: "proposal-banner", role: "status" },
+      h("span", { text: this._t("proposal.banner", { recommended: proposal.recommended_days, current }) }),
+      h("button", { type: "button", class: "primary", text: this._t("proposal.adopt"), onclick: () => answer(true) }),
+      h("button", { type: "button", text: this._t("proposal.ignore"), onclick: () => answer(false) }),
+    );
   }
 
   _taskItem(task, names) {
@@ -639,11 +1243,11 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const meta = h(
       "ul",
       { class: "meta" },
-      h("li", { text: area || "Sans zone" }),
+      h("li", { text: area || this._t("list.noArea") }),
       h("li", { text: this._dueText(task) }),
-      h("li", { text: recurrenceText(task.recurrence) }),
-      task.estimated_minutes ? h("li", { text: `≈ ${task.estimated_minutes} min` }) : null,
-      assignees.length ? h("li", { text: `Responsables : ${assignees.join(", ")}` }) : null,
+      h("li", { text: recurrenceText(task.recurrence, this._t) }),
+      task.estimated_minutes ? h("li", { text: this._t("list.estimated", { min: task.estimated_minutes }) }) : null,
+      assignees.length ? h("li", { text: this._t("list.assignees", { names: assignees.join(", ") }) }) : null,
     );
 
     const actions = h("div", { class: "actions" });
@@ -651,7 +1255,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     actions.append(
       h("button", {
         type: "button",
-        text: expanded ? "Masquer le détail" : "Détails",
+        text: expanded ? this._t("list.hideDetails") : this._t("list.details"),
         "aria-expanded": String(expanded),
         "aria-controls": detailId,
         "data-key": `detail:${id}`,
@@ -671,10 +1275,11 @@ class HouseholdMaintenancePanel extends HTMLElement {
         "div",
         { class: "task-head" },
         h("h2", { text: task.title }),
-        h("span", { class: "badge", "data-status": task.status, text: STATUS_LABELS[task.status] || task.status }),
-        task.concrete_risk ? h("span", { class: "badge risk", text: "Risque concret" }) : null,
+        h("span", { class: "badge", "data-status": task.status, text: this._t(`status.${task.status}`) || task.status }),
+        task.concrete_risk ? h("span", { class: "badge risk", text: this._t("list.risk") }) : null,
       ),
       meta,
+      this._proposalBanner(task),
       actions,
       expanded ? this._detail(task, names, detailId) : null,
     );
@@ -689,10 +1294,10 @@ class HouseholdMaintenancePanel extends HTMLElement {
       min: String(ACTUAL_MINUTES[0]),
       max: String(ACTUAL_MINUTES[1]),
       step: "1",
-      placeholder: "min",
+      placeholder: this._t("list.minutesPlaceholder"),
       value: this._minutes.get(task.id) || "",
       "data-key": `minutes:${task.id}`,
-      "aria-label": `Durée réelle en minutes pour « ${task.title} » (facultatif)`,
+      "aria-label": this._t("list.minutesAria", { title: task.title }),
       oninput: (ev) => this._minutes.set(task.id, ev.target.value),
       onkeydown: (ev) => {
         if (ev.key === "Enter") {
@@ -704,9 +1309,9 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const button = h("button", {
       type: "button",
       class: "primary",
-      text: "Fait",
+      text: this._t("list.done"),
       "data-key": `done:${task.id}`,
-      "aria-label": `Marquer « ${task.title} » comme faite`,
+      "aria-label": this._t("list.doneAria", { title: task.title }),
       onclick: () => this._complete(task, input, button),
     });
     return h("span", { class: "done-group" }, input, button);
@@ -715,15 +1320,15 @@ class HouseholdMaintenancePanel extends HTMLElement {
   async _complete(task, input, button) {
     const parsed = parseInteger(input.value, ...ACTUAL_MINUTES);
     if (parsed.error) {
-      this._showNotice(`Durée réelle : un nombre entier de minutes entre ${ACTUAL_MINUTES[0]} et ${ACTUAL_MINUTES[1]}, ou laisser vide.`, "error");
+      this._showNotice(this._t("list.minutesError", { min: ACTUAL_MINUTES[0], max: ACTUAL_MINUTES[1] }), "error");
       input.focus();
       return;
     }
     const message = { type: "household_maintenance/complete", task_id: task.id };
     if (parsed.value !== null) message.actual_minutes = parsed.value;
     button.disabled = true;
-    const minutes = parsed.value !== null ? ` (${parsed.value} min)` : "";
-    const outcome = await this._call(message, `« ${task.title} » marquée comme faite${minutes}.`);
+    const minutes = parsed.value !== null ? this._t("list.minutesSuffix", { min: parsed.value }) : "";
+    const outcome = await this._call(message, this._t("list.doneComplete", { title: task.title, minutes }));
     button.disabled = false;
     if (outcome.ok) this._minutes.delete(task.id);
     else this._showNotice(outcome.error, "error");
@@ -734,11 +1339,11 @@ class HouseholdMaintenancePanel extends HTMLElement {
     if (task.recurrence && task.recurrence.type === "triggered" && task.status === "dormant") {
       const trigger = h("button", {
         type: "button",
-        text: "Déclencher",
-        "aria-label": `Déclencher « ${task.title} » maintenant`,
+        text: this._t("admin.trigger"),
+        "aria-label": this._t("admin.triggerAria", { title: task.title }),
         onclick: async () => {
           trigger.disabled = true;
-          const outcome = await this._call({ type: "household_maintenance/trigger", task_id: task.id }, `« ${task.title} » déclenchée : à faire aujourd'hui.`);
+          const outcome = await this._call({ type: "household_maintenance/trigger", task_id: task.id }, this._t("admin.triggered", { title: task.title }));
           trigger.disabled = false;
           if (!outcome.ok) this._showNotice(outcome.error, "error");
         },
@@ -748,20 +1353,20 @@ class HouseholdMaintenancePanel extends HTMLElement {
     group.append(
       h("button", {
         type: "button",
-        text: "Modifier",
-        "aria-label": `Modifier « ${task.title} »`,
+        text: this._t("admin.edit"),
+        "aria-label": this._t("admin.editAria", { title: task.title }),
         onclick: () => this._openForm(task),
       }),
     );
     const remove = h("button", {
       type: "button",
       class: "danger",
-      text: "Supprimer",
-      "aria-label": `Supprimer « ${task.title} »`,
+      text: this._t("admin.delete"),
+      "aria-label": this._t("admin.deleteAria", { title: task.title }),
       onclick: async () => {
-        if (!window.confirm(`Supprimer « ${task.title} » et tout son historique ? Cette action est définitive.`)) return;
+        if (!window.confirm(this._t("admin.deleteConfirm", { title: task.title }))) return;
         remove.disabled = true;
-        const outcome = await this._call({ type: "household_maintenance/delete", task_id: task.id }, `« ${task.title} » supprimée.`);
+        const outcome = await this._call({ type: "household_maintenance/delete", task_id: task.id }, this._t("admin.deleted", { title: task.title }));
         remove.disabled = false;
         if (outcome.ok) this._expanded.delete(task.id);
         else this._showNotice(outcome.error, "error");
@@ -771,20 +1376,56 @@ class HouseholdMaintenancePanel extends HTMLElement {
     return group;
   }
 
+  _recommendationsBlock(task) {
+    if (!task.template_id) return null;
+    const template = this._templateById(task.template_id);
+    if (!template || !template.recommendations) return null;
+    const rec = template.recommendations;
+    const items = [];
+    if (rec.why) items.push(h("h3", { text: this._t("rec.why") }), h("p", { text: rec.why }));
+    if (rec.steps && rec.steps.length) {
+      items.push(
+        h("h3", { text: this._t("rec.steps") }),
+        h("ol", {}, rec.steps.map((step) => h("li", { text: step }))),
+      );
+    }
+    if (rec.materials && rec.materials.length) {
+      items.push(
+        h("h3", { text: this._t("rec.materials") }),
+        h("ul", {}, rec.materials.map((material) => h("li", { text: material }))),
+      );
+    }
+    if (rec.precautions && rec.precautions.length) {
+      items.push(
+        h(
+          "div",
+          { class: "precautions" },
+          h("h3", { text: this._t("rec.precautions") }),
+          h("ul", {}, rec.precautions.map((precaution) => h("li", { text: precaution }))),
+        ),
+      );
+    }
+    if (!items.length) return null;
+    return h("section", { class: "rec-block" }, h("h3", { text: this._t("rec.title") }), items);
+  }
+
   _detail(task, names, detailId) {
     const assignees = this._assigneeNames(task, names);
     const rows = [
-      ["Description", task.description || "—"],
-      ["Récurrence", recurrenceText(task.recurrence)],
-      ["Échéance", task.due_at ? formatDate(this._hass, task.due_at) : "—"],
-      ["Préavis", plural(task.advance_notice_days ?? 0, "jour", "jours")],
-      ["Durée estimée", task.estimated_minutes ? `${task.estimated_minutes} min` : "—"],
-      ["Effort", EFFORT_LABELS[task.effort] || task.effort || "—"],
-      ["Zone", this._areaName(task.area_id) || "Sans zone"],
-      // Names only when known; nothing for assignees we cannot name.
-      (task.assignees || []).length === 0 ? ["Responsables", "Non attribuée"] : assignees.length ? ["Responsables", assignees.join(", ")] : null,
-      ["Risque concret", task.concrete_risk ? "Oui" : "Non"],
-      ["Dernière réalisation", task.last_completed_at ? formatDate(this._hass, task.last_completed_at) : "Jamais"],
+      [this._t("detail.description"), task.description || this._t("detail.dash")],
+      [this._t("detail.recurrence"), recurrenceText(task.recurrence, this._t)],
+      [this._t("detail.due"), task.due_at ? formatDate(this._hass, task.due_at) : this._t("detail.dash")],
+      [this._t("detail.notice"), plural(task.advance_notice_days ?? 0, this._t("detail.dayOne"), this._t("detail.dayMany"))],
+      [this._t("detail.estimated"), task.estimated_minutes ? `${task.estimated_minutes} min` : this._t("detail.dash")],
+      [this._t("detail.effort"), this._t(`effort.${task.effort}`) || task.effort || this._t("detail.dash")],
+      [this._t("detail.area"), this._areaName(task.area_id) || this._t("list.noArea")],
+      (task.assignees || []).length === 0
+        ? [this._t("detail.assignees"), this._t("detail.unassigned")]
+        : assignees.length
+          ? [this._t("detail.assignees"), assignees.join(", ")]
+          : null,
+      [this._t("detail.risk"), task.concrete_risk ? this._t("detail.yes") : this._t("detail.no")],
+      [this._t("detail.lastDone"), task.last_completed_at ? formatDate(this._hass, task.last_completed_at) : this._t("detail.never")],
     ].filter(Boolean);
 
     const history = [...(task.history || [])].reverse();
@@ -793,26 +1434,29 @@ class HouseholdMaintenancePanel extends HTMLElement {
           "ol",
           { reversed: true },
           history.map((entry) => {
+            if (entry.declared) {
+              return h("li", { text: `${formatDate(this._hass, entry.completed_at)} · ${this._t("detail.declared")}` });
+            }
             const parts = [formatDate(this._hass, entry.completed_at)];
             if (entry.actual_minutes) parts.push(`${entry.actual_minutes} min`);
             const who = entry.user_id && names.get(entry.user_id);
-            if (who) parts.push(`par ${who}`);
+            if (who) parts.push(this._t("detail.by", { who }));
             return h("li", { text: parts.join(" · ") });
           }),
         )
-      : h("p", { class: "hint", text: "Aucune réalisation enregistrée." });
+      : h("p", { class: "hint", text: this._t("detail.noHistory") });
 
     return h(
       "section",
-      { class: "detail", id: detailId, "aria-label": `Détail de « ${task.title} »` },
+      { class: "detail", id: detailId, "aria-label": this._t("list.detailAria", { title: task.title }) },
       h(
         "dl",
         {},
         rows.map(([term, value]) => [h("dt", { text: term }), h("dd", { text: value })]),
-        // Admins write the automations that pass `task_id`.
-        this._isAdmin() ? [h("dt", { text: "Identifiant (automatisations)" }), h("dd", {}, this._taskIdField(task))] : null,
+        this._isAdmin() ? [h("dt", { text: this._t("detail.id") }), h("dd", {}, this._taskIdField(task))] : null,
       ),
-      h("h3", { text: "Historique" }),
+      this._recommendationsBlock(task),
+      h("h3", { text: this._t("detail.history") }),
       historyList,
     );
   }
@@ -823,13 +1467,13 @@ class HouseholdMaintenancePanel extends HTMLElement {
       type: "text",
       readOnly: true,
       value: task.id,
-      "aria-label": `Identifiant de « ${task.title} »`,
+      "aria-label": this._t("detail.idAria", { title: task.title }),
       onfocus: (ev) => ev.target.select(),
     });
     const copy = h("button", {
       type: "button",
-      text: "Copier",
-      "aria-label": `Copier l'identifiant de « ${task.title} »`,
+      text: this._t("detail.copy"),
+      "aria-label": this._t("detail.copyAria", { title: task.title }),
       onclick: async () => {
         let copied = false;
         try {
@@ -841,7 +1485,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
           copied = false;
         }
         if (!copied) {
-          // Plain-HTTP installs have no async clipboard API.
           field.focus();
           field.select();
           try {
@@ -850,7 +1493,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
             copied = false;
           }
         }
-        this._showNotice(copied ? "Identifiant copié." : "Copie impossible : sélectionnez l'identifiant et copiez-le.", copied ? "success" : "error");
+        this._showNotice(copied ? this._t("detail.copied") : this._t("detail.copyFail"), copied ? "success" : "error");
       },
     });
     return h("span", { class: "id-group" }, field, copy);
@@ -888,21 +1531,21 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const area = h(
       "select",
       { name: "area_id" },
-      h("option", { value: "", text: "Sans zone", selected: !t.area_id }),
+      h("option", { value: "", text: this._t("filter.noArea"), selected: !t.area_id }),
       areas.map((a) => h("option", { value: a.id, text: a.name, selected: a.id === t.area_id })),
-      t.area_id && !areas.some((a) => a.id === t.area_id) ? h("option", { value: t.area_id, text: "Zone inconnue", selected: true }) : null,
+      t.area_id && !areas.some((a) => a.id === t.area_id) ? h("option", { value: t.area_id, text: this._t("form.unknownArea"), selected: true }) : null,
     );
     const kind = h(
       "select",
       { name: "recurrence_type" },
-      RECURRENCES.map(([value, label]) => h("option", { value, text: label, selected: value === recurrence.type })),
+      RECURRENCE_VALUES.map((value) => h("option", { value, text: this._t(`recurrence.${value}`), selected: value === recurrence.type })),
     );
     const days = h("input", { name: "days", type: "number", inputMode: "numeric", min: "1", step: "1", value: String(recurrence.days || 30) });
-    const daysField = field("Tous les … jours", days);
+    const daysField = field(this._t("form.days"), days);
     const due = h("input", { name: "due_at", type: "datetime-local", value: toLocalInput(t.due_at) });
     const dueHint = h("span", { class: "hint" });
-    const dueField = field("Échéance", due, dueHint);
-    const triggeredHint = h("p", { class: "hint", text: "Une tâche sur déclenchement n'a pas d'échéance : elle devient à faire quand on la déclenche." });
+    const dueField = field(this._t("form.due"), due, dueHint);
+    const triggeredHint = h("p", { class: "hint", text: this._t("form.triggeredHint") });
     const notice = h("input", { name: "advance_notice_days", type: "number", inputMode: "numeric", min: "0", step: "1", value: String(t.advance_notice_days ?? 7) });
     const estimated = h("input", {
       name: "estimated_minutes",
@@ -911,17 +1554,17 @@ class HouseholdMaintenancePanel extends HTMLElement {
       min: String(ESTIMATED_MINUTES[0]),
       max: String(ESTIMATED_MINUTES[1]),
       step: "1",
-      placeholder: "facultatif",
+      placeholder: this._t("form.optional"),
       value: t.estimated_minutes ? String(t.estimated_minutes) : "",
     });
     const effort = h(
       "select",
       { name: "effort" },
-      EFFORTS.map(([value, label]) => h("option", { value, text: label, selected: value === (t.effort || "medium") })),
+      EFFORT_VALUES.map((value) => h("option", { value, text: this._t(`effort.${value}`), selected: value === (t.effort || "medium") })),
     );
     const risk = h("input", { name: "concrete_risk", type: "checkbox", checked: Boolean(t.concrete_risk) });
+    const lastDone = h("input", { name: "last_done_at", type: "datetime-local", value: "" });
 
-    // Assignees: never pre-filled on creation; empty means unassigned.
     const users = this._users;
     const current = new Set(t.assignees || []);
     const userBoxes = (users || []).map((user) => ({
@@ -931,16 +1574,16 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const assignees = h(
       "fieldset",
       {},
-      h("legend", { text: "Responsables (aucun = non attribuée)" }),
+      h("legend", { text: this._t("form.assignees") }),
       users
         ? userBoxes.length
           ? userBoxes.map(({ user, box }) => h("label", { class: "check" }, box, user.name || user.id))
-          : h("p", { class: "hint", text: "Aucun utilisateur disponible." })
-        : h("p", { class: "hint", text: "Liste des utilisateurs indisponible : les responsables ne seront pas modifiés." }),
+          : h("p", { class: "hint", text: this._t("form.noUsers") })
+        : h("p", { class: "hint", text: this._t("form.usersUnavailable") }),
     );
 
     const error = h("p", { class: "form-error", role: "alert" });
-    const submit = h("button", { type: "submit", class: "primary", text: editing ? "Enregistrer" : "Créer la tâche" });
+    const submit = h("button", { type: "submit", class: "primary", text: editing ? this._t("form.save") : this._t("form.create") });
 
     const sync = () => {
       const type = kind.value;
@@ -948,7 +1591,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       dueField.hidden = type === "triggered";
       triggeredHint.hidden = type !== "triggered";
       due.required = type === "interval";
-      dueHint.textContent = type === "interval" ? "Obligatoire pour une tâche périodique." : "Facultative.";
+      dueHint.textContent = type === "interval" ? this._t("form.dueRequired") : this._t("form.dueOptional");
     };
     kind.addEventListener("change", sync);
     sync();
@@ -969,9 +1612,11 @@ class HouseholdMaintenancePanel extends HTMLElement {
           let message;
           if (editing) {
             const changes = this._changes(task, built);
+            const lastDoneValue = fromLocalInput(lastDone.value);
+            if (lastDoneValue) changes.last_done_at = lastDoneValue;
             if (!Object.keys(changes).length) {
               this._closeForm();
-              this._showNotice("Aucune modification.", "success");
+              this._showNotice(this._t("form.noChange"), "success");
               return;
             }
             message = { type: "household_maintenance/update", task_id: task.id, changes };
@@ -979,27 +1624,28 @@ class HouseholdMaintenancePanel extends HTMLElement {
             message = { type: "household_maintenance/create", ...this._createPayload(built) };
           }
           submit.disabled = true;
-          const outcome = await this._call(message, editing ? `« ${built.values.title} » mise à jour.` : `« ${built.values.title} » créée.`);
+          const outcome = await this._call(message, editing ? this._t("form.updated", { title: built.values.title }) : this._t("form.created", { title: built.values.title }));
           submit.disabled = false;
           if (outcome.ok) this._closeForm();
           else error.textContent = outcome.error;
         },
       },
-      h("h2", { id: "hm-form-title", text: editing ? "Modifier la tâche" : "Nouvelle tâche" }),
-      field("Titre", title),
-      field("Description", description),
-      h("div", { class: "row" }, field("Zone", area), field("Récurrence", kind)),
+      h("h2", { id: "hm-form-title", text: editing ? this._t("form.editTitle") : this._t("form.newTitle") }),
+      field(this._t("form.title"), title),
+      field(this._t("form.description"), description),
+      h("div", { class: "row" }, field(this._t("form.area"), area), field(this._t("form.recurrence"), kind)),
       h("div", { class: "row" }, daysField, dueField),
       triggeredHint,
-      h("div", { class: "row" }, field("Préavis (jours)", notice, "Fenêtre « Bientôt » avant l'échéance."), field("Durée estimée (min)", estimated)),
-      field("Effort", effort),
+      editing ? field(this._t("form.lastDone"), lastDone, this._t("form.lastDoneHint")) : null,
+      h("div", { class: "row" }, field(this._t("form.notice"), notice, this._t("form.noticeHint")), field(this._t("form.estimated"), estimated)),
+      field(this._t("form.effort"), effort),
       assignees,
-      h("label", { class: "check" }, risk, "Risque concret si elle n'est pas faite (sécurité, dégâts)"),
+      h("label", { class: "check" }, risk, this._t("form.risk")),
       error,
       h(
         "div",
         { class: "form-buttons" },
-        h("button", { type: "button", text: "Annuler", onclick: () => this._closeForm() }),
+        h("button", { type: "button", text: this._t("form.cancel"), onclick: () => this._closeForm() }),
         submit,
       ),
     );
@@ -1008,24 +1654,24 @@ class HouseholdMaintenancePanel extends HTMLElement {
 
   _formValues(f) {
     const title = f.title.value.trim();
-    if (!title) return { error: "Le titre est obligatoire." };
+    if (!title) return { error: this._t("form.titleRequired") };
     const type = f.kind.value;
     let recurrence = { type };
     if (type === "interval") {
       const days = parseInteger(f.days.value, 1);
-      if (days.error || days.value === null) return { error: "Récurrence : un nombre entier de jours, au moins 1." };
+      if (days.error || days.value === null) return { error: this._t("form.recurrenceError") };
       recurrence = { type, days: days.value };
     }
     let dueAt = null;
     if (type !== "triggered") {
       dueAt = fromLocalInput(f.due.value);
-      if (dueAt === undefined) return { error: "Échéance invalide." };
-      if (type === "interval" && !dueAt) return { error: "L'échéance est obligatoire pour une tâche périodique." };
+      if (dueAt === undefined) return { error: this._t("form.dueInvalid") };
+      if (type === "interval" && !dueAt) return { error: this._t("form.dueRequiredInterval") };
     }
     const notice = parseInteger(f.notice.value, 0);
-    if (notice.error) return { error: "Préavis : un nombre entier de jours, 0 ou plus." };
+    if (notice.error) return { error: this._t("form.noticeError") };
     const estimated = parseInteger(f.estimated.value, ...ESTIMATED_MINUTES);
-    if (estimated.error) return { error: `Durée estimée : un nombre entier entre ${ESTIMATED_MINUTES[0]} et ${ESTIMATED_MINUTES[1]} minutes, ou vide.` };
+    if (estimated.error) return { error: this._t("form.estimatedError", { min: ESTIMATED_MINUTES[0], max: ESTIMATED_MINUTES[1] }) };
     const values = {
       title,
       description: f.description.value.trim() || null,
@@ -1043,7 +1689,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
   _createPayload(built) {
     const payload = { ...built.values };
     const type = payload.recurrence.type;
-    // due_at: required for interval, optional for once, absent for triggered.
     if (type !== "triggered" && built.dueAt) payload.due_at = built.dueAt;
     return payload;
   }
@@ -1063,11 +1708,367 @@ class HouseholdMaintenancePanel extends HTMLElement {
       const after = [...values.assignees].sort();
       if (JSON.stringify(before) !== JSON.stringify(after)) changes.assignees = values.assignees;
     }
-    // A triggered task gets its due date from triggering, never from the form.
     if (values.recurrence.type !== "triggered" && (recurrenceChanged || built.dueInput !== toLocalInput(task.due_at))) {
       changes.due_at = built.dueAt;
     }
     return changes;
+  }
+
+  // ---- catalog ---------------------------------------------------------------
+
+  _catalogTemplates() {
+    const query = fold(this._catalogQuery.trim());
+    return this._catalog.filter((template) => {
+      if (template.retired) return false;
+      if (this._catalogCategory !== "all" && template.category !== this._catalogCategory) return false;
+      return !query || fold(template.defaults.title).includes(query);
+    });
+  }
+
+  _renderCatalogList() {
+    if (!this._catalogList) return;
+    this._catalogSelectBtn.textContent = this._t("catalog.selectMultiple");
+    const count = this._catalogSelected.size;
+    if (count) this._catalogSelectBtn.textContent = `${this._t("catalog.selectMultiple")} (${formatNumber(this._hass, count)})`;
+    this._catalogSelectBtn.disabled = count === 0;
+
+    if (!this._catalogLoaded) {
+      this._catalogList.replaceChildren(h("li", { class: "empty", text: this._t("catalog.loading") }));
+      return;
+    }
+    if (this._catalogError) {
+      this._catalogList.replaceChildren(h("li", { class: "error-box", role: "alert", text: this._catalogError }));
+      return;
+    }
+    const templates = this._catalogTemplates();
+    if (!templates.length) {
+      this._catalogList.replaceChildren(
+        h("li", { class: "empty", text: this._catalog.length ? this._t("catalog.noMatch") : this._t("catalog.empty") }),
+      );
+      return;
+    }
+    this._catalogList.replaceChildren(...templates.map((template) => this._templateCard(template)));
+  }
+
+  _activeAreaNames(template) {
+    return (template.active || []).map((a) => this._areaName(a.area_id)).filter(Boolean);
+  }
+
+  _templateCard(template) {
+    const defaults = template.defaults;
+    const active = template.active || [];
+    const activeNames = this._activeAreaNames(template);
+    const selected = this._catalogSelected.has(template.id);
+
+    const checkbox = h("input", {
+      type: "checkbox",
+      checked: selected,
+      "aria-label": this._t("catalog.selectAria", { title: defaults.title }),
+      onchange: (ev) => {
+        if (ev.target.checked) this._catalogSelected.add(template.id);
+        else this._catalogSelected.delete(template.id);
+        this._renderCatalogList();
+      },
+    });
+
+    const meta = [];
+    if (defaults.effort) meta.push(h("li", { text: `${this._t("catalog.effort")} : ${this._t(`effort.${defaults.effort}`)}` }));
+    if (defaults.estimated_minutes) meta.push(h("li", { text: `${this._t("catalog.duration")} : ≈ ${defaults.estimated_minutes} min` }));
+    if (defaults.concrete_risk) meta.push(h("li", { text: this._t("catalog.risk") }));
+
+    const body = [];
+    const rec = template.recommendations || {};
+    if (rec.why) body.push(h("h3", { text: this._t("catalog.why") }), h("p", { text: rec.why }));
+    if (rec.steps && rec.steps.length) {
+      body.push(h("h3", { text: this._t("catalog.steps") }), h("ol", {}, rec.steps.map((step) => h("li", { text: step }))));
+    }
+    if (rec.materials && rec.materials.length) {
+      body.push(h("h3", { text: this._t("catalog.materials") }), h("ul", {}, rec.materials.map((material) => h("li", { text: material }))));
+    }
+    if (rec.precautions && rec.precautions.length) {
+      body.push(
+        h(
+          "div",
+          { class: "precautions" },
+          h("h3", { text: this._t("catalog.precautions") }),
+          h("ul", {}, rec.precautions.map((precaution) => h("li", { text: precaution }))),
+        ),
+      );
+    }
+    if (template.frequency) {
+      const freq = template.frequency;
+      body.push(
+        h("h3", { text: this._t("catalog.frequency") }),
+        h("p", {}, this._t("catalog.frequencyRange", { min: freq.min_days, max: freq.max_days })),
+        h("p", { class: "hint", text: freq.reason }),
+      );
+    }
+
+    return h(
+      "li",
+      { class: "template-card" },
+      h(
+        "div",
+        { class: "template-head" },
+        checkbox,
+        h("h2", { text: defaults.title }),
+        h("span", { class: "badge category", text: this._t(`category.${template.category}`) }),
+        active.length ? h("span", { class: "badge active", text: this._t("catalog.active", { n: formatNumber(this._hass, active.length) }), title: activeNames.join(", ") }) : null,
+      ),
+      meta.length ? h("ul", { class: "meta" }, meta) : null,
+      h("div", { class: "rec-block" }, body),
+      h(
+        "div",
+        { class: "tpl-actions" },
+        h("button", { type: "button", class: "primary", text: this._t("catalog.activate"), onclick: () => this._openActivation(template) }),
+      ),
+    );
+  }
+
+  _activeAreaWarning(template, areaId) {
+    if (!areaId) return "";
+    const active = (template.active || []).some((a) => a.area_id === areaId);
+    if (!active) return "";
+    return this._t("activate.alreadyActive", { area: this._areaName(areaId) || areaId });
+  }
+
+  _activationAreaSelect(template, name) {
+    const areas = this._areas();
+    return h(
+      "select",
+      { name },
+      h("option", { value: "", text: this._t("filter.noArea") }),
+      areas.map((a) => h("option", { value: a.id, text: a.name })),
+    );
+  }
+
+  _activationPayload(template, values) {
+    const item = { template_id: template.id };
+    if (values.area) item.area_id = values.area;
+    if (values.due) item.due_at = fromLocalInput(values.due);
+    if (values.lastDone) item.last_done_at = fromLocalInput(values.lastDone);
+    const type = template.defaults.recurrence.type;
+    if (type === "interval" && values.freq !== null && values.freq !== undefined) item.recurrence_days = values.freq;
+    if (values.title !== undefined) item.title = values.title;
+    if (values.estimated !== undefined) item.estimated_minutes = values.estimated;
+    if (values.assignees !== undefined) item.assignees = values.assignees;
+    return item;
+  }
+
+  _openActivation(template) {
+    if (!this._isAdmin()) return;
+    this._loadUsers();
+    const defaults = template.defaults;
+    const type = defaults.recurrence.type;
+    const field = (label, control, hint) => labelled(`hm-a-${control.name}`, label, control, hint);
+
+    const title = h("input", { name: "title", value: defaults.title });
+    const area = this._activationAreaSelect(template, "area_id");
+    const warning = h("p", { class: "warning-inline" });
+    const due = h("input", { name: "due_at", type: "datetime-local", value: "" });
+    const lastDone = h("input", { name: "last_done_at", type: "datetime-local", value: "" });
+    const freq = h("input", {
+      name: "recurrence_days",
+      type: "number",
+      inputMode: "numeric",
+      min: "1",
+      step: "1",
+      value: type === "interval" ? String(defaults.recurrence.days) : "",
+    });
+    const freqHint = template.frequency
+      ? h("span", { class: "hint", text: this._t("activate.frequencyHint", { min: template.frequency.min_days, max: template.frequency.max_days }) })
+      : null;
+    const estimated = h("input", {
+      name: "estimated_minutes",
+      type: "number",
+      inputMode: "numeric",
+      min: String(ESTIMATED_MINUTES[0]),
+      max: String(ESTIMATED_MINUTES[1]),
+      step: "1",
+      placeholder: this._t("form.optional"),
+      value: defaults.estimated_minutes ? String(defaults.estimated_minutes) : "",
+    });
+
+    const users = this._users;
+    const userBoxes = (users || []).map((user) => ({ user, box: h("input", { type: "checkbox", value: user.id }) }));
+    const assignees = h(
+      "fieldset",
+      {},
+      h("legend", { text: this._t("activate.assignees") }),
+      users
+        ? userBoxes.length
+          ? userBoxes.map(({ user, box }) => h("label", { class: "check" }, box, user.name || user.id))
+          : h("p", { class: "hint", text: this._t("form.noUsers") })
+        : h("p", { class: "hint", text: this._t("form.usersUnavailable") }),
+    );
+
+    const error = h("p", { class: "form-error", role: "alert" });
+    const submit = h("button", { type: "submit", class: "primary", text: this._t("activate.submit") });
+
+    area.addEventListener("change", () => {
+      warning.textContent = this._activeAreaWarning(template, area.value);
+    });
+
+    const form = h(
+      "form",
+      {
+        class: "task-form",
+        novalidate: true,
+        onsubmit: async (ev) => {
+          ev.preventDefault();
+          error.textContent = "";
+          const freqParsed = type === "interval" ? parseInteger(freq.value, 1) : { value: null };
+          if (type === "interval" && (freqParsed.error || freqParsed.value === null)) {
+            error.textContent = this._t("form.recurrenceError");
+            return;
+          }
+          const estimatedParsed = parseInteger(estimated.value, ...ESTIMATED_MINUTES);
+          if (estimatedParsed.error) {
+            error.textContent = this._t("form.estimatedError", { min: ESTIMATED_MINUTES[0], max: ESTIMATED_MINUTES[1] });
+            return;
+          }
+          const item = this._activationPayload(template, {
+            area: area.value,
+            due: due.value,
+            lastDone: lastDone.value,
+            freq: type === "interval" ? freqParsed.value : null,
+            title: title.value.trim() || defaults.title,
+            estimated: estimatedParsed.value,
+            assignees: userBoxes.filter(({ box }) => box.checked).map(({ user }) => user.id),
+          });
+          submit.disabled = true;
+          const outcome = await this._call(
+            { type: "household_maintenance/activate", items: [item], language: this._hass.locale ? this._hass.locale.language : undefined },
+            this._t("activate.success", { title: item.title || defaults.title }),
+          );
+          submit.disabled = false;
+          if (outcome.ok) {
+            this._catalogSelected.clear();
+            this._closeForm();
+            this._loadCatalog();
+          } else error.textContent = outcome.error;
+        },
+      },
+      h("h2", { id: "hm-form-title", text: this._t("activate.title") }),
+      field(this._t("activate.titleLabel"), title),
+      field(this._t("activate.area"), area),
+      warning,
+      h("div", { class: "row" }, field(this._t("activate.due"), due, this._t("activate.dueHint")), field(this._t("activate.lastDone"), lastDone)),
+      type === "interval" ? field(this._t("activate.frequency"), freq, freqHint) : null,
+      field(this._t("activate.estimated"), estimated),
+      assignees,
+      error,
+      h(
+        "div",
+        { class: "form-buttons" },
+        h("button", { type: "button", text: this._t("form.cancel"), onclick: () => this._closeForm() }),
+        submit,
+      ),
+    );
+    this._dialog.replaceChildren(form);
+    if (typeof this._dialog.showModal === "function") this._dialog.showModal();
+    else this._dialog.setAttribute("open", "");
+    title.focus();
+  }
+
+  _openGroupActivation() {
+    if (!this._isAdmin() || !this._catalogSelected.size) return;
+    const templates = this._catalog.filter((template) => this._catalogSelected.has(template.id) && !template.retired);
+    if (!templates.length) return;
+
+    const rows = templates.map((template) => {
+      const type = template.defaults.recurrence.type;
+      const area = this._activationAreaSelect(template, "area_id");
+      const due = h("input", { name: "due_at", type: "datetime-local", value: "" });
+      const lastDone = h("input", { name: "last_done_at", type: "datetime-local", value: "" });
+      const freq = h("input", {
+        name: "recurrence_days",
+        type: "number",
+        inputMode: "numeric",
+        min: "1",
+        step: "1",
+        value: type === "interval" ? String(template.defaults.recurrence.days) : "",
+      });
+      return { template, area, due, lastDone, freq, type };
+    });
+
+    const error = h("p", { class: "form-error", role: "alert" });
+    const submit = h("button", { type: "submit", class: "primary", text: this._t("group.submit") });
+
+    const headerCells = [
+      this._t("group.headingModel"),
+      this._t("group.headingArea"),
+      this._t("group.headingDue"),
+      this._t("group.headingLastDone"),
+      this._t("group.headingFrequency"),
+    ];
+    const thead = h("thead", {}, h("tr", {}, headerCells.map((text) => h("th", { text }))));
+    const tbody = h(
+      "tbody",
+      {},
+      rows.map(({ template, area, due, lastDone, freq, type }) =>
+        h(
+          "tr",
+          {},
+          h("td", { "data-label": this._t("group.headingModel"), class: "model-name", text: template.defaults.title }),
+          h("td", { "data-label": this._t("group.headingArea") }, area),
+          h("td", { "data-label": this._t("group.headingDue") }, due),
+          h("td", { "data-label": this._t("group.headingLastDone") }, lastDone),
+          h("td", { "data-label": this._t("group.headingFrequency") }, type === "interval" ? freq : h("span", { text: this._t("detail.dash") })),
+        ),
+      ),
+    );
+
+    const form = h(
+      "form",
+      {
+        class: "task-form",
+        novalidate: true,
+        onsubmit: async (ev) => {
+          ev.preventDefault();
+          error.textContent = "";
+          const items = [];
+          for (const { template, area, due, lastDone, freq, type } of rows) {
+            const freqParsed = type === "interval" ? parseInteger(freq.value, 1) : { value: null };
+            if (type === "interval" && (freqParsed.error || freqParsed.value === null)) {
+              error.textContent = `${template.defaults.title} : ${this._t("form.recurrenceError")}`;
+              return;
+            }
+            items.push(
+              this._activationPayload(template, {
+                area: area.value,
+                due: due.value,
+                lastDone: lastDone.value,
+                freq: type === "interval" ? freqParsed.value : null,
+              }),
+            );
+          }
+          submit.disabled = true;
+          const outcome = await this._call(
+            { type: "household_maintenance/activate", items, language: this._hass.locale ? this._hass.locale.language : undefined },
+            this._t("group.success", { n: items.length }),
+          );
+          submit.disabled = false;
+          if (outcome.ok) {
+            this._catalogSelected.clear();
+            this._closeForm();
+            this._loadCatalog();
+          } else error.textContent = this._t("activate.failure") + " " + outcome.error;
+        },
+      },
+      h("h2", { id: "hm-form-title", text: this._t("group.title", { n: templates.length }) }),
+      h("table", { class: "activate-table" }, thead, tbody),
+      error,
+      h(
+        "div",
+        { class: "form-buttons" },
+        h("button", { type: "button", text: this._t("form.cancel"), onclick: () => this._closeForm() }),
+        submit,
+      ),
+    );
+    this._dialog.replaceChildren(form);
+    if (typeof this._dialog.showModal === "function") this._dialog.showModal();
+    else this._dialog.setAttribute("open", "");
   }
 }
 
