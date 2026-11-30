@@ -1,6 +1,7 @@
 """Home Assistant entry point for the local Household Maintenance integration."""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +14,13 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized, Unkno
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 
+from . import catalog as catalog_module
 from . import model
 from .const import (
     ATTR_ACTUAL_MINUTES,
     ATTR_TASK_ID,
     CARD_URL,
+    CATALOG_DIRECTORY,
     DATA_STORE,
     DOMAIN,
     EVENT_UPDATED,
@@ -30,6 +33,8 @@ from .const import (
     SERVICE_TRIGGER,
 )
 from .store import MaintenanceStore
+
+_LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR]
@@ -45,6 +50,21 @@ _LIST_SCHEMA = {
 _SUBSCRIBE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/subscribe"}
 _CREATE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/create", **_TASK_FIELDS}
 _UPDATE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/update", vol.Required("task_id"): str, vol.Required("changes"): dict}
+_CATALOG_SCHEMA = {vol.Required("type"): f"{DOMAIN}/catalog", vol.Optional("language"): str}
+_ACTIVATION_ITEM = {
+    vol.Required("template_id"): str,
+    **{vol.Optional(field): object for field in sorted(model.ACTIVATION_FIELDS - {"template_id"})},
+}
+_ACTIVATE_SCHEMA = {
+    vol.Required("type"): f"{DOMAIN}/activate",
+    vol.Optional("language"): str,
+    vol.Required("items"): vol.All([_ACTIVATION_ITEM], vol.Length(min=1, max=model.MAX_ACTIVATION_ITEMS)),
+}
+_FREQUENCY_PROPOSAL_SCHEMA = {
+    vol.Required("type"): f"{DOMAIN}/frequency_proposal",
+    vol.Required("task_id"): str,
+    vol.Required("accept"): bool,
+}
 _COMPLETE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/complete", vol.Required("task_id"): str, vol.Optional("actual_minutes"): object}
 _TRIGGER_SCHEMA = {vol.Required("type"): f"{DOMAIN}/trigger", vol.Required("task_id"): str}
 _DELETE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/delete", vol.Required("task_id"): str}
@@ -126,6 +146,36 @@ async def websocket_list(hass: HomeAssistant, connection: websocket_api.ActiveCo
         _send_exception(connection, msg, exc)
 
 
+def _language(hass: HomeAssistant, data: dict) -> str:
+    """Catalog language: the requested one, else the server language (``fr`` or ``en``)."""
+    return catalog_module.resolve_language(data.get("language") or hass.config.language)
+
+
+@websocket_api.websocket_command(_CATALOG_SCHEMA)
+@callback
+def websocket_catalog(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Return every catalog template (retired included, sources excluded) to any user.
+
+    Each template carries ``active``: the existing tasks linked to it.
+    """
+    if not _runtime_is_available(hass, connection, msg):
+        return
+    store = _store(hass)
+    language, templates = store.catalog.for_language(_language(hass, msg))
+    active = store.template_activations()
+    connection.send_result(
+        msg["id"],
+        {
+            "language": language,
+            "schema_version": catalog_module.SCHEMA_VERSION,
+            "templates": [
+                {**catalog_module.public_template(template), "active": active.get(template["id"], [])}
+                for template in templates
+            ],
+        },
+    )
+
+
 async def _async_apply(hass: HomeAssistant, operation: str, data: dict, user_id: str | None) -> dict[str, Any]:
     """Run one task operation and announce it on the event bus.
 
@@ -138,8 +188,16 @@ async def _async_apply(hass: HomeAssistant, operation: str, data: dict, user_id:
     if operation == "create":
         payload = {key: value for key, value in data.items() if key not in ("id", "type")}
         result = await store.async_create(payload, **await _known_references(hass))
+    elif operation == "activate":
+        tasks = await store.async_activate(
+            data["items"], language=_language(hass, data), **await _known_references(hass)
+        )
+        hass.bus.async_fire(EVENT_UPDATED, {"action": operation, "task_ids": [task["id"] for task in tasks]})
+        return {"tasks": tasks}
     elif operation == "update":
         result = await store.async_update(data["task_id"], data["changes"], **await _known_references(hass))
+    elif operation == "frequency_proposal":
+        result = await store.async_frequency_decision(data["task_id"], data["accept"])
     elif operation == "complete":
         result = await store.async_complete(data["task_id"], user_id, data.get("actual_minutes"))
     elif operation == "trigger":
@@ -181,6 +239,20 @@ async def websocket_update(hass: HomeAssistant, connection: websocket_api.Active
     await _mutate(hass, connection, msg, "update")
 
 
+@websocket_api.websocket_command(_ACTIVATE_SCHEMA)
+@websocket_api.async_response
+async def websocket_activate(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    await _mutate(hass, connection, msg, "activate")
+
+
+@websocket_api.websocket_command(_FREQUENCY_PROPOSAL_SCHEMA)
+@websocket_api.async_response
+async def websocket_frequency_proposal(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    await _mutate(hass, connection, msg, "frequency_proposal")
+
+
 @websocket_api.websocket_command(_COMPLETE_SCHEMA)
 @websocket_api.async_response
 async def websocket_complete(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
@@ -215,11 +287,19 @@ async def _async_setup_runtime(hass: HomeAssistant) -> None:
     frontend.add_extra_js_url(hass, CARD_URL)
     # Every household member sees the panel; mutations are still checked per command.
     await panel_custom.async_register_panel(hass, frontend_url_path=PANEL_PATH, webcomponent_name=PANEL_COMPONENT, module_url=PANEL_URL, sidebar_title=PANEL_TITLE, sidebar_icon=PANEL_ICON, require_admin=False, config={"domain": DOMAIN})
-    store = MaintenanceStore(hass)
+    # The catalog is read from disk in the executor; a missing catalog is empty
+    # and an invalid one is logged and ignored, so tasks keep working.
+    catalog = await hass.async_add_executor_job(
+        catalog_module.load_catalog_or_empty, Path(__file__).parent / CATALOG_DIRECTORY, _LOGGER
+    )
+    store = MaintenanceStore(hass, catalog)
     await store.async_load()
     hass.data[DOMAIN] = {DATA_STORE: store}
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_list)
+    websocket_api.async_register_command(hass, websocket_catalog)
+    websocket_api.async_register_command(hass, websocket_activate)
+    websocket_api.async_register_command(hass, websocket_frequency_proposal)
     websocket_api.async_register_command(hass, websocket_create)
     websocket_api.async_register_command(hass, websocket_update)
     websocket_api.async_register_command(hass, websocket_complete)

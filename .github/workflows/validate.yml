@@ -29,7 +29,7 @@ jobs:
           category: integration
   home-assistant-runtime:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,7 +41,7 @@ jobs:
           mkdir -p .ha-config/custom_components
           printf 'default_config:\n' > .ha-config/configuration.yaml
           cp -R custom_components/household_maintenance .ha-config/custom_components/
-      - name: Seed a non-empty version 1 task store to prove migration
+      - name: Seed a version 1 task store, CI automations and the test task catalog
         run: python scripts/verify_ha_runtime.py --seed-v1-store
         env:
           HA_CONFIG: ${{ github.workspace }}/.ha-config
@@ -50,7 +50,7 @@ jobs:
           docker run -d --name household-maintenance-ci -p 8123:8123 \
             -v "$PWD/.ha-config:/config" \
             ghcr.io/home-assistant/home-assistant:2024.7.4
-      - name: Exercise v2 WebSocket contract, permissions, migration and persistence
+      - name: Exercise the WebSocket contract, catalog, permissions, migrations and persistence
         run: python scripts/verify_ha_runtime.py
         env:
           HA_CONFIG: ${{ github.workspace }}/.ha-config

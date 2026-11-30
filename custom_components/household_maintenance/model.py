@@ -1,4 +1,4 @@
-"""Pure task model for Household Maintenance (store schema version 2).
+"""Pure task model for Household Maintenance (store schema version 3).
 
 This module deliberately imports nothing from Home Assistant so it can be
 unit-tested on its own. Every time-dependent function takes ``now`` (a
@@ -6,10 +6,17 @@ timezone-aware ``datetime``) as a parameter. Calendar comparisons such as
 "due today" use the timezone of ``now``; timestamps are stored in UTC.
 
 Validation errors raise ``ValueError`` with a human-readable message.
+
+History entries are ``{"completed_at", "actual_minutes", "user_id",
+"declared"}``. A *declared* entry (``declared: true``) records a "last time
+done" date given by an administrator, not a completion observed by the
+integration. It counts for ``last_completed_at`` and for due dates, but it
+must be left out of any actual-duration or workload statistic: use
+``measured_history`` for those.
 """
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -63,6 +70,15 @@ _FIELD_ORDER = (
     "concrete_risk",
 )
 EDITABLE_FIELDS = frozenset(_FIELD_ORDER)
+# Accepted in ``changes`` on top of EDITABLE_FIELDS; recorded as a declared
+# history entry instead of a task field.
+LAST_DONE_FIELD = "last_done_at"
+UPDATE_FIELDS = EDITABLE_FIELDS | {LAST_DONE_FIELD}
+# Fields an activation item may set, on top of the template defaults.
+ACTIVATION_FIELDS = frozenset(
+    {"template_id", "area_id", "due_at", "last_done_at", "recurrence_days", "title", "estimated_minutes", "assignees"}
+)
+MAX_ACTIVATION_ITEMS = 50
 
 _DEFAULTS: dict[str, Any] = {
     "description": None,
@@ -254,10 +270,12 @@ def _normalise_fields(
     return result
 
 
-def _reject_unknown_fields(payload: Any, label: str) -> dict[str, Any]:
+def _reject_unknown_fields(
+    payload: Any, label: str, allowed: Collection[str] = EDITABLE_FIELDS
+) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError(f"{label} must be an object")
-    unknown = set(payload) - EDITABLE_FIELDS
+    unknown = set(payload) - set(allowed)
     if unknown:
         raise ValueError(f"{label} contains unsupported fields: {', '.join(sorted(unknown))}")
     return payload
@@ -291,6 +309,8 @@ def build_task(
     return {
         "id": task_id,
         **{key: task[key] for key in _FIELD_ORDER},
+        "template_id": None,
+        "template_revision_seen": None,
         "history": [],
         "done_at": None,
         "created_at": stamp,
@@ -306,11 +326,21 @@ def apply_changes(
     area_ids: Collection[str] | None = None,
     user_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
-    """Return a copy of ``task`` with validated administrator changes applied."""
+    """Return a copy of ``task`` with validated administrator changes applied.
+
+    ``changes`` may also hold ``last_done_at``: it adds a declared history
+    entry (see ``declare_last_done``) and, for an ``interval`` task without an
+    explicit ``due_at`` in ``changes``, recomputes ``due_at`` from the latest
+    completion.
+    """
     _require_aware(now)
-    changes = _reject_unknown_fields(changes, "changes")
+    changes = _reject_unknown_fields(changes, "changes", UPDATE_FIELDS)
     if not changes:
         raise ValueError("changes must contain at least one field")
+    changes = dict(changes)
+    last_done = None
+    if LAST_DONE_FIELD in changes:
+        last_done = validate_last_done_at(changes.pop(LAST_DONE_FIELD), now)
     candidate = {**deepcopy(task), **deepcopy(changes)}
     old_kind = task["recurrence"]["type"]
     recurrence = candidate.get("recurrence")
@@ -318,10 +348,64 @@ def apply_changes(
     if new_kind == RECURRENCE_TRIGGERED and old_kind != RECURRENCE_TRIGGERED and "due_at" not in changes:
         # Switching to a triggered task makes it dormant until triggered.
         candidate["due_at"] = None
+    if last_done is not None:
+        candidate = declare_last_done(candidate, last_done, recompute_due="due_at" not in changes)
     updated = _normalise_fields(candidate, set(changes), area_ids=area_ids, user_ids=user_ids)
     if updated["recurrence"]["type"] != RECURRENCE_ONCE:
         updated["done_at"] = None
     updated["updated_at"] = iso(now)
+    return updated
+
+
+
+def validate_last_done_at(value: Any, now: datetime) -> datetime:
+    """Parse a "last time done" date; a date after ``now`` is refused."""
+    _require_aware(now)
+    parsed = parse_datetime(value, LAST_DONE_FIELD)
+    if parsed > now:
+        raise ValueError("last_done_at cannot be in the future")
+    return parsed
+
+
+def latest_completion(task: dict[str, Any]) -> str | None:
+    """Latest ``completed_at`` of the history, declared entries included."""
+    stamps = [entry["completed_at"] for entry in task.get("history") or [] if entry.get("completed_at")]
+    if not stamps:
+        return None
+    return max(stamps, key=lambda stamp: parse_datetime(stamp, "completed_at"))
+
+
+def measured_history(task: dict[str, Any]) -> list[dict[str, Any]]:
+    """History entries actually recorded by the integration (declared ones excluded).
+
+    Use this, never ``history``, for any actual-duration, workload or
+    per-person computation: declared entries have no duration and no user.
+    """
+    return [deepcopy(entry) for entry in task.get("history") or [] if not entry.get("declared")]
+
+
+def declare_last_done(task: dict[str, Any], done_at: datetime, *, recompute_due: bool = True) -> dict[str, Any]:
+    """Return a copy of ``task`` with a declared history entry at ``done_at``.
+
+    The entry is inserted in chronological order (an identical declared entry
+    is not duplicated). For an ``interval`` task and ``recompute_due``,
+    ``due_at`` becomes the latest completion plus the interval.
+    """
+    updated = deepcopy(task)
+    stamp = iso(done_at)
+    history = updated.setdefault("history", [])
+    entry = {"completed_at": stamp, "actual_minutes": None, "user_id": None, "declared": True}
+    if entry not in history:
+        position = len(history)
+        while position > 0 and parse_datetime(history[position - 1]["completed_at"], "completed_at") > done_at:
+            position -= 1
+        history.insert(position, entry)
+    recurrence = updated.get("recurrence")
+    if recompute_due and isinstance(recurrence, dict) and recurrence.get("type") == RECURRENCE_INTERVAL:
+        days = recurrence.get("days")
+        if _is_int(days) and days >= 1:
+            latest = parse_datetime(latest_completion(updated), "completed_at")
+            updated["due_at"] = iso(latest + timedelta(days=days))
     return updated
 
 
@@ -341,7 +425,9 @@ def apply_completion(
         raise ValueError("task is already done")
     updated = deepcopy(task)
     stamp = iso(now)
-    updated["history"].append({"completed_at": stamp, "actual_minutes": minutes, "user_id": user_id})
+    updated["history"].append(
+        {"completed_at": stamp, "actual_minutes": minutes, "user_id": user_id, "declared": False}
+    )
     recurrence = updated["recurrence"]
     if recurrence["type"] == RECURRENCE_INTERVAL:
         updated["due_at"] = iso(now + timedelta(days=recurrence["days"]))
@@ -406,13 +492,155 @@ def overdue_ratio(task: dict[str, Any], now: datetime) -> float:
     return days_overdue(task, now) / scale
 
 
-def present(task: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """Return the API projection of a stored task."""
+def present(
+    task: dict[str, Any],
+    now: datetime,
+    templates: Mapping[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return the API projection of a stored task.
+
+    ``templates`` maps catalog template ids to templates (retired included);
+    it is used to compute ``frequency_proposal``.
+    """
     item = deepcopy(task)
+    item.setdefault("template_id", None)
+    item.setdefault("template_revision_seen", None)
+    item["history"] = [{"declared": False, **entry} for entry in item.get("history") or []]
     item["status"] = task_status(task, now)
-    history = task.get("history") or []
-    item["last_completed_at"] = history[-1]["completed_at"] if history else None
+    item["last_completed_at"] = latest_completion(task)
+    template = (templates or {}).get(task.get("template_id") or "")
+    item["frequency_proposal"] = frequency_proposal(task, template)
     return item
+
+
+# --------------------------------------------------------------------------
+# Catalog templates: activation and frequency proposals
+# --------------------------------------------------------------------------
+
+
+def frequency_proposal(task: dict[str, Any], template: dict[str, Any] | None) -> dict[str, int] | None:
+    """Return ``{"template_revision", "recommended_days"}`` when the template recommends a new frequency.
+
+    A proposal exists only for an ``interval`` task linked to an ``interval``
+    template whose ``revision`` is newer than ``template_revision_seen`` and
+    whose recommended days differ from the task's days. Accepting or
+    dismissing it records the revision as seen, so it is offered once.
+    """
+    if template is None or task.get("template_id") != template.get("id"):
+        return None
+    recurrence = task.get("recurrence") or {}
+    recommended = (template.get("defaults") or {}).get("recurrence") or {}
+    if recurrence.get("type") != RECURRENCE_INTERVAL or recommended.get("type") != RECURRENCE_INTERVAL:
+        return None
+    revision = template.get("revision")
+    seen = task.get("template_revision_seen") or 0
+    if not _is_int(revision) or revision <= seen or recommended.get("days") == recurrence.get("days"):
+        return None
+    return {"template_revision": revision, "recommended_days": recommended["days"]}
+
+
+def apply_frequency_decision(
+    task: dict[str, Any], template: dict[str, Any] | None, *, accept: Any, now: datetime
+) -> dict[str, Any]:
+    """Accept or dismiss the current frequency proposal of ``task``.
+
+    Both record the template revision as seen. Accepting sets the interval
+    to the recommended days and, when the task has a completion, recomputes
+    ``due_at`` as the latest completion plus the new interval; without a
+    completion the due date is kept.
+    """
+    _require_aware(now)
+    if not isinstance(accept, bool):
+        raise ValueError("accept must be a boolean")
+    proposal = frequency_proposal(task, template)
+    if proposal is None:
+        raise ValueError("task has no frequency proposal")
+    updated = deepcopy(task)
+    updated["template_revision_seen"] = proposal["template_revision"]
+    if accept:
+        days = proposal["recommended_days"]
+        updated["recurrence"] = {"type": RECURRENCE_INTERVAL, "days": days}
+        latest = latest_completion(updated)
+        if latest is not None:
+            updated["due_at"] = iso(parse_datetime(latest, "completed_at") + timedelta(days=days))
+    updated["updated_at"] = iso(now)
+    return updated
+
+
+def activate_template(
+    template: dict[str, Any] | None,
+    item: Any,
+    *,
+    task_id: str,
+    now: datetime,
+    area_ids: Collection[str] | None = None,
+    user_ids: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Create a task from a catalog template and one activation item.
+
+    ``template`` is the template resolved in the activation language (``None``
+    when unknown). Retired templates cannot be activated. The item may set
+    ``area_id``, ``due_at``, ``last_done_at``, ``recurrence_days`` (interval
+    templates only), ``title``, ``estimated_minutes`` and ``assignees``.
+
+    Default ``due_at`` for an ``interval`` template when the item gives none:
+    ``last_done_at + days`` when ``last_done_at`` is given (possibly in the
+    past), otherwise now for a ``concrete_risk`` template, otherwise now plus
+    ``days``. ``once`` templates get no default due date and ``triggered``
+    templates stay dormant.
+    """
+    _require_aware(now)
+    item = _reject_unknown_fields(item, "activation item", ACTIVATION_FIELDS)
+    template_id = item.get("template_id")
+    if not isinstance(template_id, str) or not template_id:
+        raise ValueError("template_id is required")
+    if template is None or template.get("id") != template_id:
+        raise ValueError(f"template {template_id} is not in the catalog")
+    if template.get("retired"):
+        raise ValueError(f"template {template_id} is retired and cannot be activated")
+    defaults = template["defaults"]
+    recurrence = deepcopy(defaults["recurrence"])
+    if "recurrence_days" in item:
+        if recurrence["type"] != RECURRENCE_INTERVAL:
+            raise ValueError("recurrence_days applies only to interval templates")
+        recurrence = validate_recurrence({"type": RECURRENCE_INTERVAL, "days": item["recurrence_days"]})
+    last_done = validate_last_done_at(item["last_done_at"], now) if "last_done_at" in item else None
+
+    payload: dict[str, Any] = {
+        "title": item.get("title", defaults["title"]),
+        "description": defaults.get("description"),
+        "recurrence": recurrence,
+        "advance_notice_days": defaults["advance_notice_days"],
+        "estimated_minutes": item.get("estimated_minutes", defaults["estimated_minutes"]),
+        "effort": defaults["effort"],
+        "concrete_risk": defaults["concrete_risk"],
+    }
+    for key in ("area_id", "assignees", "due_at"):
+        if key in item:
+            payload[key] = item[key]
+    if recurrence["type"] == RECURRENCE_INTERVAL and payload.get("due_at") is None:
+        if last_done is not None:
+            payload["due_at"] = iso(last_done + timedelta(days=recurrence["days"]))
+        elif defaults["concrete_risk"]:
+            payload["due_at"] = iso(now)
+        else:
+            payload["due_at"] = iso(now + timedelta(days=recurrence["days"]))
+    task = build_task(payload, task_id=task_id, now=now, area_ids=area_ids, user_ids=user_ids)
+    task["template_id"] = template_id
+    task["template_revision_seen"] = template["revision"]
+    if last_done is not None:
+        task = declare_last_done(task, last_done, recompute_due=False)
+    return task
+
+
+def template_activations(tasks: Iterable[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Existing tasks per template id: ``{template_id: [{"task_id", "area_id"}, ...]}``."""
+    result: dict[str, list[dict[str, Any]]] = {}
+    for task in tasks:
+        template_id = task.get("template_id")
+        if template_id:
+            result.setdefault(template_id, []).append({"task_id": task["id"], "area_id": task.get("area_id")})
+    return result
 
 
 def _due_key(item: dict[str, Any]) -> tuple[int, float]:
@@ -459,6 +687,7 @@ def list_tasks(
     now: datetime,
     status: str = "all",
     sort: str = SORT_COMPUTED,
+    templates: Mapping[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Filter and order stored tasks for the list API.
 
@@ -468,7 +697,7 @@ def list_tasks(
     _require_aware(now)
     if status not in LIST_STATUSES:
         raise ValueError(f"status must be one of {', '.join(LIST_STATUSES)}")
-    items = [present(task, now) for task in tasks]
+    items = [present(task, now, templates) for task in tasks]
     if status == "all":
         items = [item for item in items if item["status"] != STATUS_DONE]
     else:
@@ -552,3 +781,28 @@ def migrate_v1_to_v2(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
         raise ValueError("Stored v1 maintenance data is invalid")
     return {"tasks": [migrate_task_v1(task) for task in data.get("tasks", [])]}
+
+
+def migrate_task_v2(task: dict[str, Any]) -> dict[str, Any]:
+    """Convert one v2 task to the v3 schema (catalog link and declared history)."""
+    if not isinstance(task, dict) or not isinstance(task.get("id"), str):
+        raise ValueError("Stored v2 task is invalid")
+    migrated = {key: deepcopy(value) for key, value in task.items() if key != "history"}
+    migrated.setdefault("template_id", None)
+    migrated.setdefault("template_revision_seen", None)
+    history = task.get("history") or []
+    if not isinstance(history, list):
+        raise ValueError("Stored v2 task history is invalid")
+    migrated["history"] = [
+        {**deepcopy(entry), "declared": bool(entry.get("declared", False))} for entry in history if isinstance(entry, dict)
+    ]
+    return migrated
+
+
+def migrate_v2_to_v3(data: Any) -> dict[str, Any]:
+    """Convert the whole v2 store payload to v3 (``{"tasks": [...]}``)."""
+    if data is None:
+        return {"tasks": []}
+    if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
+        raise ValueError("Stored v2 maintenance data is invalid")
+    return {"tasks": [migrate_task_v2(task) for task in data.get("tasks", [])]}

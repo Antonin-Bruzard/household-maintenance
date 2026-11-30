@@ -63,7 +63,7 @@ The card is a summary only: creating, editing, deleting and sorting tasks happen
 
 ## Data model
 
-Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 2). A task contains:
+Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 3). A task contains:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -78,11 +78,24 @@ Tasks are stored locally with `homeassistant.helpers.storage.Store` under the ke
 | `effort` | `low`, `medium`, `high` | Default `medium`. |
 | `assignees` | list of Home Assistant user ids | Default empty, meaning unassigned. Never filled automatically. Unknown ids are rejected. |
 | `concrete_risk` | boolean | Default false. True when skipping the task has a real consequence (safety, damage). |
-| `history` | list | One entry per completion: `{"completed_at", "actual_minutes", "user_id"}`. |
+| `template_id` | string or null | Id of the [catalog](#task-catalog) template the task was activated from. Null for a task created by hand. Set only by activation. |
+| `template_revision_seen` | integer or null | Last template revision whose frequency was offered for this task (see [Frequency proposals](#frequency-proposals)). Null when `template_id` is null. |
+| `history` | list | Chronological completions: `{"completed_at", "actual_minutes", "user_id", "declared"}`. `declared` is false for a completion recorded by the integration and true for a "last time done" date declared by an administrator (see [Declared completions](#declared-completions)). |
 | `done_at` | ISO string or null | Set when a `once` task is completed. |
 | `created_at`, `updated_at` | ISO strings | Maintained by the integration. |
 
-The API projection adds two computed fields: `status` and `last_completed_at` (the latest history entry, or null). No per-person lateness statistics are computed or exposed.
+The API projection adds three computed fields: `status`, `last_completed_at` (the latest `completed_at` of the history, declared entries included, or null) and `frequency_proposal` (an object or null, see [Frequency proposals](#frequency-proposals)). Every history entry of the projection carries `declared`. No per-person lateness statistics are computed or exposed.
+
+### Declared completions
+
+An administrator can tell the integration when a task was last done before it was tracked, with `last_done_at` on [activation](#activation) or in the `changes` of `household_maintenance/update`:
+
+- it adds one history entry `{"completed_at": <last_done_at>, "actual_minutes": null, "user_id": null, "declared": true}`, in chronological order (the same declared date is not added twice);
+- for an `interval` task, `due_at` becomes the latest completion (declared or not) plus `days`, unless the same request also sets `due_at`; the result may be in the past, which makes the task overdue;
+- for `once` and `triggered` tasks it only adds the history entry;
+- a date in the future is refused with `invalid_task`.
+
+Declared entries count as the last time a task was done (`last_completed_at`), but they are not measurements: they have no duration and no user. Any actual-duration, workload or per-person computation must leave them out. `model.measured_history(task)` returns only the non-declared entries for that purpose.
 
 ### Recurrence types
 
@@ -117,19 +130,28 @@ Statuses compare calendar days in the Home Assistant time zone.
 
 Ties are broken by title (case-insensitive). `sort: "due"` orders by `due_at` only (no due date last, `done` at the end).
 
-### Migration from storage version 1
+### Migration from older storage versions
 
-Version 1 stores are migrated automatically when the integration loads, through the `Store` migration mechanism:
+Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 3. A version 1 store goes through both steps.
+
+From version 1 to version 2:
 
 - `recurrence_days` becomes `{"type": "interval", "days": …}`;
 - `priority` `critical` or `high` becomes `concrete_risk: true`, any other value `false`; `priority` is removed;
 - a non-null `completed_at` becomes one history entry with `actual_minutes` and `user_id` set to null;
 - new fields get their default values.
 
+From version 2 to version 3:
+
+- every task gets `template_id: null` and `template_revision_seen: null`;
+- every history entry gets `declared: false`;
+- nothing else changes.
+
 ## Permissions
 
 - Every authenticated Home Assistant user, whatever their role, can see the panel, list tasks, subscribe to updates, and mark **any** task as done, including a task assigned to someone else. The history entry records who completed it.
-- Creating, updating, triggering and deleting tasks requires a Home Assistant administrator. Other users receive the `unauthorized` error.
+- Every authenticated user can read the [task catalog](#task-catalog), so household members see the recommendations of the tasks linked to it.
+- Creating, updating, triggering and deleting tasks, activating catalog templates and answering frequency proposals require a Home Assistant administrator. Other users receive the `unauthorized` error.
 - The [actions](#actions) follow the same split: any user may call `household_maintenance.complete`; `household_maintenance.trigger` is refused for a non-admin user and allowed for administrators and for calls without a user (automations, scripts run by Home Assistant itself).
 - There is no anonymous access: every command goes through the authenticated Home Assistant WebSocket connection.
 
@@ -140,16 +162,157 @@ Version 1 stores are migrated automatically when the integration loads, through 
 | `household_maintenance/list` | any user | optional `status`: `all` (default, every task except `done`), `overdue`, `due_today`, `upcoming`, `scheduled`, `unscheduled`, `dormant`, `done`; optional `sort`: `computed` (default) or `due` | `{"tasks": [...], "panel_path": "household-maintenance"}` |
 | `household_maintenance/complete` | any user | `task_id`, optional `actual_minutes` (integer 1–1440 or null) | the updated task |
 | `household_maintenance/subscribe` | any user | — | an event message (`{"event_type": "household_maintenance_updated", "data": {"action", "task_id"}}`) after each change; cancel with `unsubscribe_events` |
+| `household_maintenance/catalog` | any user | optional `language` (default: the Home Assistant server language) | `{"language", "schema_version", "templates": [...]}`, see [Task catalog](#task-catalog) |
 | `household_maintenance/create` | admin | `title`, `recurrence`, plus any optional field from the data model | the created task |
-| `household_maintenance/update` | admin | `task_id`, `changes` (object with any editable field from the data model) | the updated task |
+| `household_maintenance/activate` | admin | `items` (1 to 50 activation items), optional `language` | `{"tasks": [...]}`, the created tasks in item order, see [Activation](#activation) |
+| `household_maintenance/update` | admin | `task_id`, `changes` (object with any editable field from the data model, plus optional `last_done_at`) | the updated task |
+| `household_maintenance/frequency_proposal` | admin | `task_id`, `accept` (boolean) | the updated task, see [Frequency proposals](#frequency-proposals) |
 | `household_maintenance/trigger` | admin | `task_id` of a `triggered` task | the updated task |
 | `household_maintenance/delete` | admin | `task_id` | `{"task_id": ...}` |
 
 The user recorded in a completion's history is always the authenticated user of the WebSocket connection; it cannot be supplied by the client.
 
-Errors: `invalid_task` (invalid value, unknown area or user, unsupported field inside `changes`, triggering a non-triggered task, completing a task that is already done), `not_found` (unknown `task_id`), `unauthorized` (non-admin mutation), `not_loaded` (integration not configured), `invalid_format` (unknown command parameter, such as the removed `priority` on `create`).
+Editable fields are `title`, `description`, `area_id`, `recurrence`, `due_at`, `advance_notice_days`, `estimated_minutes`, `effort`, `assignees` and `concrete_risk`. `template_id` and `template_revision_seen` are not editable.
 
-Each successful change, completion included, fires the `household_maintenance_updated` event on the Home Assistant bus with `{"action", "task_id"}`. Home Assistant only lets administrators subscribe to custom events with `subscribe_events`; non-admin clients use `household_maintenance/subscribe` instead.
+Errors: `invalid_task` (invalid value, unknown area or user, unsupported field inside `changes`, triggering a non-triggered task, completing a task that is already done, unknown or retired template, future `last_done_at`, no current frequency proposal), `not_found` (unknown `task_id`), `unauthorized` (non-admin mutation), `not_loaded` (integration not configured), `invalid_format` (unknown command parameter, such as the removed `priority` on `create` or an unknown key in an activation item, or an `items` list that is empty or longer than 50).
+
+Each successful change, completion included, fires the `household_maintenance_updated` event on the Home Assistant bus with `{"action", "task_id"}`. An activation fires a single event `{"action": "activate", "task_ids": [...]}` for the whole batch. Home Assistant only lets administrators subscribe to custom events with `subscribe_events`; non-admin clients use `household_maintenance/subscribe` instead.
+
+## Task catalog
+
+The integration ships a read-only catalog of task templates, in French and English, so an administrator can start from recommended household tasks instead of typing every one. Templates are distinct from tasks: they are never written to the task store and cannot be edited from Home Assistant. Activating a template creates an ordinary task that keeps a link to it (`template_id`); a template can be activated several times, for example once per area.
+
+### Files
+
+The catalog lives in `custom_components/household_maintenance/catalog/`:
+
+- `fr.json` and `en.json`, one file per language;
+- `ids.lock`, one template id per line, sorted, listing every id that ever existed. An id is never removed from it.
+
+The files are read once when the integration loads, outside the Home Assistant event loop. If the directory has no language file, the catalog is empty and the integration works normally. If the files are present but invalid (bad JSON, schema violation, languages that disagree, an id missing from `ids.lock`), Home Assistant logs an explicit error naming the file and the template, and the catalog is empty; tasks keep working.
+
+### Schema
+
+Each language file is:
+
+```json
+{
+  "schema_version": 1,
+  "language": "en",
+  "templates": [
+    {
+      "id": "kitchen-hood-filter",
+      "revision": 1,
+      "retired": false,
+      "category": "kitchen",
+      "room_kinds": ["kitchen"],
+      "defaults": {
+        "title": "Clean the cooker hood filter",
+        "description": null,
+        "recurrence": {"type": "interval", "days": 45},
+        "advance_notice_days": 7,
+        "estimated_minutes": 15,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {"min_days": 30, "max_days": 60, "reason": "Built-up grease is a fire risk and reduces suction."},
+      "recommendations": {
+        "why": "One sentence.",
+        "steps": ["3 to 6 short steps"],
+        "materials": ["..."],
+        "precautions": ["..."]
+      },
+      "sources": [
+        {"title": "...", "url": "https://...", "covers": ["frequency", "precautions"]}
+      ]
+    }
+  ]
+}
+```
+
+Validation is strict: every key shown is required, and any other key is rejected.
+
+| Field | Rule |
+|---|---|
+| `schema_version` | `1`. |
+| `language` | `fr` in `fr.json`, `en` in `en.json`. |
+| `id` | See [Identifiers](#identifiers). Unique in the file. |
+| `revision` | Integer ≥ 1, incremented whenever `frequency` or `defaults.recurrence` changes. |
+| `retired` | Boolean. A retired template cannot be activated but still resolves for the tasks linked to it. |
+| `category` | `kitchen`, `bathroom`, `floors`, `laundry`, `waste`, `outdoor`, `equipment` or `safety`. |
+| `room_kinds` | List, possibly empty, without duplicates, of `kitchen`, `bathroom`, `toilet`, `bedroom`, `living_room`, `entrance`, `laundry_room`, `garage`, `garden`, `whole_home`. |
+| `defaults.title` | Non-empty text. |
+| `defaults.description` | Non-empty text or null. |
+| `defaults.recurrence` | `{"type": "interval", "days": N}` (N ≥ 1), `{"type": "once"}` or `{"type": "triggered"}`. |
+| `defaults.advance_notice_days` | Integer ≥ 0. |
+| `defaults.estimated_minutes` | Integer 1–600 or null. |
+| `defaults.effort` | `low`, `medium` or `high`. |
+| `defaults.concrete_risk` | Boolean. |
+| `defaults` (forbidden keys) | `area_id`, `assignees` and `due_at` belong to a household and are rejected. |
+| `frequency` | Required for `interval`: `min_days` and `max_days` (integers ≥ 1, `min_days ≤ max_days`) and a non-empty `reason`; `defaults.recurrence.days` must be the midpoint `(min_days + max_days) / 2` rounded to an integer (when the midpoint ends in .5, either neighbouring integer is accepted). `null` for `once` and `triggered`. |
+| `recommendations` | `why`: one sentence on one line; `steps`: 3 to 6 non-empty texts; `materials` and `precautions`: lists of non-empty texts, possibly empty. |
+| `sources` | At least one `{"title", "url", "covers"}`; `url` starts with `https://`; `covers` lists what the source supports among `frequency`, `steps` and `precautions`. When `frequency` is set, a source must cover `frequency`; when `precautions` is not empty, a source must cover `precautions`. |
+
+Texts must not start or end with whitespace. Sources justify the content; they are never sent to Home Assistant clients.
+
+### Identifiers
+
+- An id is an English ASCII slug: lowercase letters and digits in words separated by single hyphens (`[a-z0-9]+(-[a-z0-9]+)*`), such as `kitchen-hood-filter`.
+- An id is stable: it is never renamed, never reused for another task, and never removed. To withdraw a template, set `"retired": true`.
+- `ids.lock` lists every id that ever existed, sorted, one per line. The test suite fails if an id of `ids.lock` is missing from either language file, or if a file contains an id that is not in `ids.lock`.
+
+### Languages
+
+`fr.json` and `en.json` must list the same ids in the same order. Everything that does not depend on the language must be identical in both: `revision`, `retired`, `category`, `room_kinds`, `defaults` except `title` and `description`, `frequency.min_days` and `frequency.max_days`, and for each source its `url` and `covers`. Only texts differ.
+
+Clients choose a language with the `language` parameter: a value starting with `fr` (such as `fr` or `fr-FR`) selects French, anything else selects English. Without the parameter the Home Assistant server language is used the same way.
+
+### Reading the catalog
+
+`household_maintenance/catalog` is available to every authenticated user. It returns every template of the selected language, retired ones included with their `retired` flag, without `sources`. Each template has an extra `active` list, `[{"task_id", "area_id"}]`, of the existing tasks linked to it, so a client can show how many times a template is active and warn before activating it again in the same area.
+
+### Activation
+
+`household_maintenance/activate` (administrators) takes `items`, a list of 1 to 50 objects:
+
+| Key | Notes |
+|---|---|
+| `template_id` | Required. A template of the catalog that is not retired. |
+| `area_id` | Optional Home Assistant area. |
+| `due_at` | Optional first due date (ISO 8601 with timezone). |
+| `last_done_at` | Optional "last time done" date, not in the future. Recorded as a [declared completion](#declared-completions). |
+| `recurrence_days` | Optional interval in days, `interval` templates only. |
+| `title` | Optional title; default: the template title in the selected language. |
+| `estimated_minutes` | Optional, 1–600 or null; default: the template value. |
+| `assignees` | Optional Home Assistant user ids. |
+
+Every item is validated before any task is created: if one item is invalid, the command fails with `invalid_task` naming the item (`items[2]: ...`) and nothing is created. On success every task is saved at once and returned in item order.
+
+A created task takes `description`, `recurrence`, `advance_notice_days`, `estimated_minutes`, `effort` and `concrete_risk` from the template defaults, then the item values. `description` stays free text the administrator can change. The task keeps `template_id` and `template_revision_seen` (the current template revision). The recommendations shown for the task are always those of the current catalog, looked up by `template_id`.
+
+Default `due_at` when the item gives none:
+
+1. `interval` with `last_done_at`: `last_done_at` plus the interval days. It may be in the past, which makes the task overdue.
+2. `interval` from a `concrete_risk` template without `last_done_at`: now.
+3. Any other `interval`: now plus the interval days.
+4. `once`: no due date (`unscheduled`).
+5. `triggered`: no due date (`dormant`); a `due_at` is refused.
+
+### Frequency proposals
+
+When a template's recommended frequency changes, its `revision` increases. For a linked `interval` task, the `household_maintenance/list` projection then sets `frequency_proposal` to `{"template_revision": R, "recommended_days": D}` when:
+
+- the template `revision` R is greater than the task's `template_revision_seen`;
+- the template recurrence is `interval` and its `days` D differ from the task's `days`.
+
+Otherwise `frequency_proposal` is null. Retired templates still produce proposals for their tasks.
+
+An administrator answers with `household_maintenance/frequency_proposal` (`task_id`, `accept`):
+
+- `accept: true` sets the task's interval to D. If the task has a completion (declared or not), `due_at` becomes the latest completion plus D; otherwise `due_at` is kept.
+- `accept: false` keeps the task as it is.
+
+In both cases `template_revision_seen` becomes R, so the same proposal is offered only once. A later revision with a different frequency produces a new proposal. Without a current proposal the command fails with `invalid_task`. Nothing changes a task's frequency unless an administrator accepts.
 
 ## Automations
 
@@ -225,7 +388,13 @@ The repository keeps the initial isolated prototype under `prototype/`; the Home
 bash verify.sh
 ```
 
-`verify.sh` runs the unit tests (including `tests/test_model_v2.py` and `tests/test_sensor_projection.py`, which test the Home Assistant-free task model and due-sensor projection in `model.py`), checks repository structure and Python/JavaScript syntax, and runs the legacy prototype regression tests. `.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store, then uses `scripts/verify_ha_runtime.py` to check the migration, the v2 WebSocket contract, the administrator/member permission split with a local non-admin user, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, and that tasks and completion history survive a restart.
+`verify.sh` runs the unit tests, checks repository structure and Python/JavaScript syntax, and runs the legacy prototype regression tests. The unit tests need no Home Assistant:
+
+- `tests/test_model_v2.py`, `tests/test_model_catalog.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals and the v1 → v2 → v3 migrations;
+- `tests/test_catalog.py` tests the catalog loader in `catalog.py` against the fixtures in `tests/fixtures/catalog/`: every schema rule, fr/en consistency, `ids.lock`, language choice, and the empty catalog when the files are absent or invalid;
+- `tests/test_catalog_files.py` validates the shipped `catalog/*.json` files when they exist and checks that every id of `ids.lock` is present in both languages.
+
+`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration, then uses `scripts/verify_ha_runtime.py` to check the v1 → v3 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, and finally the v2 → v3 migration of a seeded version 2 store.
 
 For a disposable Home Assistant development instance, copy the repository's `custom_components/household_maintenance` directory into that instance's `config/custom_components/`, start Home Assistant, add the integration through Settings, create a task in the panel, restart the disposable instance, and confirm the task remains. Do not test against a production Home Assistant instance.
 
