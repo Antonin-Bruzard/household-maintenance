@@ -228,6 +228,7 @@ const I18N = {
     "group.headingDue": "Échéance",
     "group.headingLastDone": "Dernière fois faite",
     "group.headingFrequency": "Fréquence",
+    "group.frequencyRange": "{min}-{max} j",
     "group.submit": "Activer",
     "group.success": "{n} tâches créées.",
 
@@ -449,6 +450,7 @@ const I18N = {
     "group.headingDue": "Due date",
     "group.headingLastDone": "Last time done",
     "group.headingFrequency": "Frequency",
+    "group.frequencyRange": "{min}-{max} days",
     "group.submit": "Activate",
     "group.success": "{n} tasks created.",
 
@@ -717,7 +719,7 @@ const STYLE = `
   [data-status="scheduled"] { --status-color: var(--success-color, #43a047); }
   [data-status="unscheduled"], [data-status="dormant"], [data-status="done"] { --status-color: var(--disabled-text-color, #9e9e9e); }
   dialog {
-    width: min(680px, calc(100vw - 24px)); max-height: calc(100vh - 24px);
+    width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 24px);
     padding: 0; border: none; border-radius: 16px;
     background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121);
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
@@ -754,11 +756,19 @@ const STYLE = `
   .precautions ul { margin: 0; padding-left: 20px; }
   .tpl-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
   .warning-inline { color: var(--warning-color, #b26a00); font-size: 13px; }
-  .activate-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  .activate-table th, .activate-table td { padding: 8px 6px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .activate-table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+  .activate-table th, .activate-table td { padding: 8px 6px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); overflow: hidden; }
   .activate-table th { color: var(--secondary-text-color, #616161); font-weight: 500; }
-  .activate-table input, .activate-table select { min-width: 0; font-size: 14px; }
+  .activate-table input, .activate-table select { font-size: 14px; }
+  .activate-table input[type="number"] { width: 80px; min-width: 0; }
+  .activate-table .col-area { width: 155px; }
+  .activate-table .col-due { width: 150px; }
+  .activate-table .col-lastdone { width: 150px; }
+  .activate-table .col-freq { width: 150px; }
   .activate-table .model-name { font-weight: 500; }
+  .activate-table .freq-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .activate-table .freq-range { white-space: nowrap; color: var(--secondary-text-color, #616161); font-size: 12px; }
+  .activate-table .warning-inline { display: block; margin-top: 4px; }
 
   @media (max-width: 720px) {
     main { padding: 12px; }
@@ -770,6 +780,7 @@ const STYLE = `
     .activate-table thead { display: none; }
     .activate-table tr { display: block; margin-bottom: 10px; }
     .activate-table td::before { content: attr(data-label); font-weight: 500; display: block; color: var(--secondary-text-color, #616161); font-size: 12px; }
+    .activate-table select, .activate-table input[type="datetime-local"] { max-width: 100%; }
   }
 `;
 
@@ -1979,6 +1990,10 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const rows = templates.map((template) => {
       const type = template.defaults.recurrence.type;
       const area = this._activationAreaSelect(template, "area_id");
+      const warning = h("span", { class: "warning-inline" });
+      area.addEventListener("change", () => {
+        warning.textContent = this._activeAreaWarning(template, area.value);
+      });
       const due = h("input", { name: "due_at", type: "datetime-local", value: "" });
       const lastDone = h("input", { name: "last_done_at", type: "datetime-local", value: "" });
       const freq = h("input", {
@@ -1989,32 +2004,45 @@ class HouseholdMaintenancePanel extends HTMLElement {
         step: "1",
         value: type === "interval" ? String(template.defaults.recurrence.days) : "",
       });
-      return { template, area, due, lastDone, freq, type };
+      const freqRange = template.frequency
+        ? h("span", { class: "freq-range", text: this._t("group.frequencyRange", { min: template.frequency.min_days, max: template.frequency.max_days }) })
+        : null;
+      const freqCell =
+        type === "interval"
+          ? h("span", { class: "freq-group" }, freq, freqRange)
+          : h("span", { text: this._t("detail.dash") });
+      return { template, area, warning, due, lastDone, freq, type, freqCell };
     });
 
     const error = h("p", { class: "form-error", role: "alert" });
     const submit = h("button", { type: "submit", class: "primary", text: this._t("group.submit") });
 
-    const headerCells = [
-      this._t("group.headingModel"),
-      this._t("group.headingArea"),
-      this._t("group.headingDue"),
-      this._t("group.headingLastDone"),
-      this._t("group.headingFrequency"),
-    ];
-    const thead = h("thead", {}, h("tr", {}, headerCells.map((text) => h("th", { text }))));
+    const th = (text, cls) => h("th", { class: cls, text });
+    const thead = h(
+      "thead",
+      {},
+      h(
+        "tr",
+        {},
+        th(this._t("group.headingModel")),
+        th(this._t("group.headingArea"), "col-area"),
+        th(this._t("group.headingDue"), "col-due"),
+        th(this._t("group.headingLastDone"), "col-lastdone"),
+        th(this._t("group.headingFrequency"), "col-freq"),
+      ),
+    );
     const tbody = h(
       "tbody",
       {},
-      rows.map(({ template, area, due, lastDone, freq, type }) =>
+      rows.map(({ template, area, warning, due, lastDone, freqCell }) =>
         h(
           "tr",
           {},
           h("td", { "data-label": this._t("group.headingModel"), class: "model-name", text: template.defaults.title }),
-          h("td", { "data-label": this._t("group.headingArea") }, area),
-          h("td", { "data-label": this._t("group.headingDue") }, due),
-          h("td", { "data-label": this._t("group.headingLastDone") }, lastDone),
-          h("td", { "data-label": this._t("group.headingFrequency") }, type === "interval" ? freq : h("span", { text: this._t("detail.dash") })),
+          h("td", { "data-label": this._t("group.headingArea"), class: "col-area" }, area, warning),
+          h("td", { "data-label": this._t("group.headingDue"), class: "col-due" }, due),
+          h("td", { "data-label": this._t("group.headingLastDone"), class: "col-lastdone" }, lastDone),
+          h("td", { "data-label": this._t("group.headingFrequency"), class: "col-freq" }, freqCell),
         ),
       ),
     );
@@ -2057,6 +2085,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
         },
       },
       h("h2", { id: "hm-form-title", text: this._t("group.title", { n: templates.length }) }),
+      h("p", { class: "hint", text: this._t("activate.dueHint") }),
       h("table", { class: "activate-table" }, thead, tbody),
       error,
       h(
