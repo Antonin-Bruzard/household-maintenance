@@ -271,6 +271,11 @@ class CardRegistrationTest(unittest.TestCase):
                     hass = mock.MagicMock()
                     hass.data = {}
                     hass.http.async_register_static_paths = mock.AsyncMock()
+
+                    async def _run(func, *args):
+                        return func(*args)
+
+                    hass.async_add_executor_job = _run
                     asyncio.run(integration._async_setup_runtime(hass))
             finally:
                 sys.path.remove(str(ROOT))
