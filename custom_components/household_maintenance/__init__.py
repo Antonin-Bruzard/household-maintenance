@@ -281,6 +281,10 @@ async def _async_setup_runtime(hass: HomeAssistant) -> None:
         frontend.StaticPathConfig(PANEL_URL, str(root / "panel.js"), cache_headers=False),
         frontend.StaticPathConfig(CARD_URL, str(root / "household-maintenance-card.js"), cache_headers=False),
     ])
+    # Load the Lovelace card on every dashboard, in storage and YAML mode alike,
+    # so no manual Lovelace resource is needed. A leftover manual resource is
+    # harmless: the card script only defines its elements once.
+    frontend.add_extra_js_url(hass, CARD_URL)
     # Every household member sees the panel; mutations are still checked per command.
     await panel_custom.async_register_panel(hass, frontend_url_path=PANEL_PATH, webcomponent_name=PANEL_COMPONENT, module_url=PANEL_URL, sidebar_title=PANEL_TITLE, sidebar_icon=PANEL_ICON, require_admin=False, config={"domain": DOMAIN})
     # The catalog is read from disk in the executor; a missing catalog is empty
