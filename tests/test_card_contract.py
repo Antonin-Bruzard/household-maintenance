@@ -211,9 +211,9 @@ class CardContractTest(unittest.TestCase):
 
         self.assertIn("filterTasks(this._tasks, this._config)", render)
         self.assertIn("tasks.slice(0, this._config.limit)", render)
-        self.assertIn("${tasks.length} à surveiller", render)
+        self.assertIn('"card.count"', render)
         self.assertIn("this._config.title", render)
-        self.assertIn("Rien à faire bientôt", render)
+        self.assertIn('"card.empty"', render)
         self.assertIn("if (this.preview) return;", complete)
 
 

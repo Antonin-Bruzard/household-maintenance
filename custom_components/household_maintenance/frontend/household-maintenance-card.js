@@ -1,9 +1,13 @@
 // Household Maintenance — Lovelace summary card and its visual editor.
 // Shows the first `limit` tasks of the computed order that need attention
 // (overdue, due today, upcoming), optionally filtered by status and area, with
-// a "Fait" button and an optional actual duration. Management (create, edit,
+// a Fait button and an optional actual duration. Management (create, edit,
 // delete, sort) stays in the panel.
 // Plain Web Components, no build step and no network dependency.
+//
+// The card and its editor are bilingual, in French or English, chosen by
+// `hass.locale.language` (any `fr*` gives French, anything else English).
+// Every label goes through the I18N dictionary at the top of this file.
 
 const PANEL_PATH = "/household-maintenance";
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
@@ -14,37 +18,141 @@ const DEFAULT_TITLE = "Maintenance";
 const ACTUAL_MINUTES = [1, 1440];
 const CARD_STATUSES = ["overdue", "due_today", "upcoming"];
 const ATTENTION = new Set(CARD_STATUSES);
-const STATUS_LABELS = {
-  overdue: "En retard",
-  due_today: "Aujourd'hui",
-  upcoming: "Bientôt",
+
+const I18N = {
+  fr: {
+    "status.overdue": "En retard",
+    "status.due_today": "Aujourd'hui",
+    "status.upcoming": "Bientôt",
+
+    "config.invalid": "Configuration de carte invalide.",
+    "config.limit": "household-maintenance-card : « limit » doit être un entier entre 1 et {max}.",
+    "config.title": "household-maintenance-card : « title » doit être un texte (vide pour masquer l'en-tête).",
+    "config.statuses": "household-maintenance-card : « statuses » doit être une liste non vide parmi {list}.",
+    "config.areas": "household-maintenance-card : « areas » doit être une liste d'identifiants de zone.",
+
+    "card.loading": "Chargement…",
+    "card.empty": "Rien à faire bientôt.",
+    "card.listAria": "Tâches à faire",
+    "card.count": "{n} à surveiller",
+    "card.open": "Ouvrir le panel Maintenance",
+    "card.openMore": "Ouvrir le panel Maintenance (+{n} autres)",
+    "card.estimated": "≈ {min} min",
+    "card.done": "Fait",
+    "card.doneAria": "Marquer « {title} » comme faite",
+    "card.minutesPlaceholder": "min",
+    "card.minutesAria": "Durée réelle en minutes pour « {title} » (facultatif)",
+    "card.minutesError": "Durée réelle : un entier entre {min} et {max} minutes, ou laisser vide.",
+    "card.doneComplete": "« {title} » : fait{duration}.",
+    "card.durationSuffix": " en {min} min",
+    "card.description": "Tâches à faire bientôt, avec un bouton « Fait » et un lien vers le panel.",
+
+    "editor.title": "Titre (vide pour masquer l'en-tête)",
+    "editor.limit": "Nombre de tâches affichées",
+    "editor.statuses": "Statuts affichés",
+    "editor.areas": "Zones (aucune = toutes les tâches)",
+
+    "error.invalid_task": "Données refusées{detail}.",
+    "error.unauthorized": "Action non autorisée pour cet utilisateur.",
+    "error.not_found": "Tâche introuvable : elle a peut-être été supprimée entre-temps.",
+    "error.not_loaded": "L'intégration Household Maintenance n'est pas configurée.",
+    "error.default": "Impossible de joindre Home Assistant{detail}.",
+  },
+  en: {
+    "status.overdue": "Overdue",
+    "status.due_today": "Due today",
+    "status.upcoming": "Upcoming",
+
+    "config.invalid": "Invalid card configuration.",
+    "config.limit": "household-maintenance-card : “limit” must be an integer between 1 and {max}.",
+    "config.title": "household-maintenance-card : “title” must be text (empty to hide the header).",
+    "config.statuses": "household-maintenance-card : “statuses” must be a non-empty list among {list}.",
+    "config.areas": "household-maintenance-card : “areas” must be a list of area ids.",
+
+    "card.loading": "Loading…",
+    "card.empty": "Nothing to do soon.",
+    "card.listAria": "Tasks to do",
+    "card.count": "{n} to watch",
+    "card.open": "Open the Maintenance panel",
+    "card.openMore": "Open the Maintenance panel (+{n} more)",
+    "card.estimated": "≈ {min} min",
+    "card.done": "Done",
+    "card.doneAria": "Mark “{title}” as done",
+    "card.minutesPlaceholder": "min",
+    "card.minutesAria": "Actual duration in minutes for “{title}” (optional)",
+    "card.minutesError": "Actual duration: an integer between {min} and {max} minutes, or leave empty.",
+    "card.doneComplete": "“{title}”: done{duration}.",
+    "card.durationSuffix": " in {min} min",
+    "card.description": "Tasks to do soon, with a “Done” button and a link to the panel.",
+
+    "editor.title": "Title (empty to hide the header)",
+    "editor.limit": "Number of tasks shown",
+    "editor.statuses": "Statuses shown",
+    "editor.areas": "Areas (none = all tasks)",
+
+    "error.invalid_task": "Data rejected{detail}.",
+    "error.unauthorized": "Action not authorized for this user.",
+    "error.not_found": "Task not found: it may have been deleted since.",
+    "error.not_loaded": "The Household Maintenance integration is not configured.",
+    "error.default": "Cannot reach Home Assistant{detail}.",
+  },
 };
 
+function lang(hass) {
+  const value = (hass && hass.locale && hass.locale.language) || (hass && hass.language) || "";
+  return String(value).toLowerCase().startsWith("fr") ? "fr" : "en";
+}
+
+function tr(hass, key, params) {
+  const dict = I18N[lang(hass)] || I18N.fr;
+  let text = dict[key];
+  if (text === undefined) text = key;
+  if (params) {
+    for (const [name, value] of Object.entries(params)) {
+      text = text.split(`{${name}}`).join(String(value));
+    }
+  }
+  return text;
+}
+
+function formatNumber(hass, value) {
+  try {
+    return new Intl.NumberFormat(lang(hass)).format(value);
+  } catch (_) {
+    return String(value);
+  }
+}
+
 // Validates a card configuration and fills in the defaults. Throws an Error
-// with a French message for Home Assistant to show as a configuration error.
-function normalizeConfig(config) {
-  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("Configuration de carte invalide.");
+// with a localized message for Home Assistant to show as a configuration error.
+function normalizeConfig(config, language) {
+  const t = (key, params) => {
+    const dict = I18N[language] || I18N.fr;
+    let text = dict[key];
+    if (text === undefined) text = key;
+    if (params) for (const [name, value] of Object.entries(params)) text = text.split(`{${name}}`).join(String(value));
+    return text;
+  };
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error(t("config.invalid"));
   const limit = config.limit === undefined ? DEFAULT_LIMIT : config.limit;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-    throw new Error(`household-maintenance-card : « limit » doit être un entier entre 1 et ${MAX_LIMIT}.`);
+    throw new Error(t("config.limit", { max: MAX_LIMIT }));
   }
   const title = config.title === undefined || config.title === null ? DEFAULT_TITLE : config.title;
   if (typeof title !== "string") {
-    throw new Error("household-maintenance-card : « title » doit être un texte (vide pour masquer l'en-tête).");
+    throw new Error(t("config.title"));
   }
   const statuses = config.statuses === undefined || config.statuses === null ? [...CARD_STATUSES] : config.statuses;
   if (!Array.isArray(statuses) || !statuses.length || statuses.some((status) => !ATTENTION.has(status))) {
-    throw new Error(`household-maintenance-card : « statuses » doit être une liste non vide parmi ${CARD_STATUSES.join(", ")}.`);
+    throw new Error(t("config.statuses", { list: CARD_STATUSES.join(", ") }));
   }
   const areas = config.areas === undefined || config.areas === null ? [] : config.areas;
   if (!Array.isArray(areas) || areas.some((area) => typeof area !== "string" || !area)) {
-    throw new Error("household-maintenance-card : « areas » doit être une liste d'identifiants de zone.");
+    throw new Error(t("config.areas"));
   }
   return { ...config, limit, title, statuses: [...new Set(statuses)], areas: [...new Set(areas)] };
 }
 
-// Keeps the tasks the card configuration asks for. An area that no longer
-// exists in Home Assistant simply matches no task.
 function filterTasks(tasks, config) {
   const statuses = new Set(config.statuses);
   const areas = new Set(config.areas);
@@ -67,20 +175,18 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
-function errorText(err) {
+function errorText(err, language) {
+  const t = (key, params) => {
+    const dict = I18N[language] || I18N.fr;
+    let text = dict[key];
+    if (text === undefined) text = key;
+    if (params) for (const [name, value] of Object.entries(params)) text = text.split(`{${name}}`).join(String(value));
+    return text;
+  };
   const detail = err && err.message ? ` (${err.message})` : "";
-  switch (err && err.code) {
-    case "invalid_task":
-      return `Données refusées${detail}.`;
-    case "unauthorized":
-      return "Action non autorisée pour cet utilisateur.";
-    case "not_found":
-      return "Tâche introuvable : elle a peut-être été supprimée entre-temps.";
-    case "not_loaded":
-      return "L'intégration Household Maintenance n'est pas configurée.";
-    default:
-      return `Impossible de joindre Home Assistant${detail}.`;
-  }
+  const code = err && err.code;
+  const key = code && I18N.fr[`error.${code}`] ? `error.${code}` : "error.default";
+  return t(key, { detail });
 }
 
 function parseMinutes(raw) {
@@ -119,7 +225,6 @@ const STYLE = `
   button {
     min-height: 36px; padding: 4px 14px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
     border-radius: 8px; border: 2px solid var(--primary-color, #03a9f4); font-weight: 600;
-    /* Theme text color on a light tint: white on the default blue is below WCAG AA. */
     color: var(--primary-text-color, #212121);
     background: rgba(3, 169, 244, 0.16);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 18%, transparent);
@@ -162,8 +267,16 @@ class HouseholdMaintenanceCard extends HTMLElement {
     return document.createElement("household-maintenance-card-editor");
   }
 
+  _lang() {
+    return lang(this._hass);
+  }
+
+  _t(key, params) {
+    return tr(this._hass, key, params);
+  }
+
   setConfig(config) {
-    this._config = normalizeConfig(config);
+    this._config = normalizeConfig(config, this._lang());
     this._render();
   }
 
@@ -172,10 +285,10 @@ class HouseholdMaintenanceCard extends HTMLElement {
   }
 
   set hass(hass) {
-    // `hass` changes on every state change: only (re)render on our own data.
     const first = !this._hass;
+    const prevLang = first ? null : lang(this._hass);
     this._hass = hass;
-    if (first) this._render();
+    if (first || prevLang !== lang(hass)) this._render();
     if (this.isConnected) this._start();
   }
 
@@ -213,8 +326,6 @@ class HouseholdMaintenanceCard extends HTMLElement {
   _subscribe() {
     if (this._unsubscribe || !this._hass || !this._hass.connection) return;
     try {
-      // Not `subscribeEvents`: Home Assistant reserves custom events to
-      // administrators, so every user goes through the integration command.
       const pending = this._hass.connection.subscribeMessage(() => this._scheduleRefresh(), {
         type: "household_maintenance/subscribe",
       });
@@ -242,18 +353,17 @@ class HouseholdMaintenanceCard extends HTMLElement {
       this._error = "";
     } catch (err) {
       if (seq !== this._seq) return;
-      this._error = errorText(err);
+      this._error = errorText(err, this._lang());
     }
     this._loaded = true;
     this._render();
   }
 
   async _complete(task, input, button) {
-    // Card picker and editor preview: the button is shown but does nothing.
     if (this.preview) return;
     const parsed = parseMinutes(input.value);
     if (parsed.error) {
-      this._setNotice(`Durée réelle : un entier entre ${ACTUAL_MINUTES[0]} et ${ACTUAL_MINUTES[1]} minutes, ou laisser vide.`, true);
+      this._setNotice(this._t("card.minutesError", { min: ACTUAL_MINUTES[0], max: ACTUAL_MINUTES[1] }), true);
       input.focus();
       return;
     }
@@ -263,10 +373,13 @@ class HouseholdMaintenanceCard extends HTMLElement {
     try {
       await this._hass.callWS(message);
       this._minutes.delete(task.id);
-      this._setNotice(`« ${task.title} » : fait${parsed.value !== null ? ` en ${parsed.value} min` : ""}.`, false);
+      this._setNotice(
+        this._t("card.doneComplete", { title: task.title, duration: parsed.value !== null ? this._t("card.durationSuffix", { min: parsed.value }) : "" }),
+        false,
+      );
       this._scheduleRefresh(0);
     } catch (err) {
-      this._setNotice(errorText(err), true);
+      this._setNotice(errorText(err, this._lang()), true);
     } finally {
       button.disabled = false;
     }
@@ -310,10 +423,10 @@ class HouseholdMaintenanceCard extends HTMLElement {
       min: String(ACTUAL_MINUTES[0]),
       max: String(ACTUAL_MINUTES[1]),
       step: "1",
-      placeholder: "min",
+      placeholder: this._t("card.minutesPlaceholder"),
       value: this._minutes.get(task.id) || "",
       "data-key": `minutes:${task.id}`,
-      "aria-label": `Durée réelle en minutes pour « ${task.title} » (facultatif)`,
+      "aria-label": this._t("card.minutesAria", { title: task.title }),
       oninput: (ev) => this._minutes.set(task.id, ev.target.value),
       onkeydown: (ev) => {
         if (ev.key === "Enter") {
@@ -324,9 +437,9 @@ class HouseholdMaintenanceCard extends HTMLElement {
     });
     const button = h("button", {
       type: "button",
-      text: "Fait",
+      text: this._t("card.done"),
       "data-key": `done:${task.id}`,
-      "aria-label": `Marquer « ${task.title} » comme faite`,
+      "aria-label": this._t("card.doneAria", { title: task.title }),
       onclick: () => this._complete(task, input, button),
     });
     const area = this._area(task);
@@ -340,9 +453,9 @@ class HouseholdMaintenanceCard extends HTMLElement {
         h(
           "div",
           { class: "meta" },
-          h("span", { class: "badge", text: STATUS_LABELS[task.status] || task.status }),
+          h("span", { class: "badge", text: this._t(`status.${task.status}`) || task.status }),
           area ? h("span", { text: area }) : null,
-          task.estimated_minutes ? h("span", { text: `≈ ${task.estimated_minutes} min` }) : null,
+          task.estimated_minutes ? h("span", { text: this._t("card.estimated", { min: task.estimated_minutes }) }) : null,
         ),
       ),
       h("span", { class: "done" }, input, button),
@@ -357,18 +470,17 @@ class HouseholdMaintenanceCard extends HTMLElement {
     const more = tasks.length - shown.length;
 
     let body;
-    if (!this._hass || !this._loaded) body = h("p", { class: "empty", text: "Chargement…" });
+    if (!this._hass || !this._loaded) body = h("p", { class: "empty", text: this._t("card.loading") });
     else if (this._error) body = h("p", { class: "error", role: "alert", text: this._error });
-    else if (!shown.length) body = h("p", { class: "empty", text: "Rien à faire bientôt." });
-    else body = h("ul", { "aria-label": "Tâches à faire" }, shown.map((task) => this._row(task)));
+    else if (!shown.length) body = h("p", { class: "empty", text: this._t("card.empty") });
+    else body = h("ul", { "aria-label": this._t("card.listAria") }, shown.map((task) => this._row(task)));
 
     this._notice = h("p", { class: "notice", role: "status", "aria-live": "polite" });
     this._renderNotice();
 
     const count = this._loaded && !this._error && tasks.length
-      ? h("span", { class: "count", text: `${tasks.length} à surveiller` })
+      ? h("span", { class: "count", text: this._t("card.count", { n: formatNumber(this._hass, tasks.length) }) })
       : null;
-    // An empty title hides the whole header, task count included.
     const header = this._config.title
       ? h("div", { class: "header" }, h("h2", { text: this._config.title }), count)
       : null;
@@ -385,7 +497,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
           { class: "footer" },
           h("a", {
             href: PANEL_PATH,
-            text: more > 0 ? `Ouvrir le panel Maintenance (+${more} autre${more > 1 ? "s" : ""})` : "Ouvrir le panel Maintenance",
+            text: more > 0 ? this._t("card.openMore", { n: more }) : this._t("card.open"),
             onclick: (ev) => this._navigate(ev),
           }),
         ),
@@ -398,28 +510,23 @@ class HouseholdMaintenanceCard extends HTMLElement {
   }
 }
 
-const EDITOR_LABELS = {
-  title: "Titre (vide pour masquer l'en-tête)",
-  limit: "Nombre de tâches affichées",
-  statuses: "Statuts affichés",
-  areas: "Zones (aucune = toutes les tâches)",
-};
-
-const EDITOR_SCHEMA = [
-  { name: "title", selector: { text: {} } },
-  { name: "limit", selector: { number: { min: 1, max: MAX_LIMIT, step: 1, mode: "box" } } },
-  {
-    name: "statuses",
-    selector: {
-      select: {
-        multiple: true,
-        mode: "list",
-        options: CARD_STATUSES.map((value) => ({ value, label: STATUS_LABELS[value] })),
+function buildEditorSchema(t) {
+  return [
+    { name: "title", selector: { text: {} } },
+    { name: "limit", selector: { number: { min: 1, max: MAX_LIMIT, step: 1, mode: "box" } } },
+    {
+      name: "statuses",
+      selector: {
+        select: {
+          multiple: true,
+          mode: "list",
+          options: CARD_STATUSES.map((value) => ({ value, label: t(`status.${value}`) })),
+        },
       },
     },
-  },
-  { name: "areas", selector: { area: { multiple: true } } },
-];
+    { name: "areas", selector: { area: { multiple: true } } },
+  ];
+}
 
 // Visual editor shown by Home Assistant's card editor, built on `ha-form`.
 class HouseholdMaintenanceCardEditor extends HTMLElement {
@@ -429,9 +536,12 @@ class HouseholdMaintenanceCardEditor extends HTMLElement {
   }
 
   set hass(hass) {
+    const prevLang = this._hass ? lang(this._hass) : null;
     this._hass = hass;
-    if (this._form) this._form.hass = hass;
-    else this._render();
+    if (this._form) {
+      this._form.hass = hass;
+      if (prevLang !== lang(hass)) this._render();
+    } else this._render();
   }
 
   get hass() {
@@ -456,12 +566,13 @@ class HouseholdMaintenanceCardEditor extends HTMLElement {
     if (!this._config || !this._hass) return;
     if (!this._form) {
       this._form = document.createElement("ha-form");
-      this._form.computeLabel = (schema) => EDITOR_LABELS[schema.name] || schema.name;
       this._form.addEventListener("value-changed", (ev) => this._valueChanged(ev));
       this.replaceChildren(this._form);
     }
+    this._form.computeLabel = (schema) => tr(this._hass, `editor.${schema.name}`) || schema.name;
+    this._schema = buildEditorSchema((key) => tr(this._hass, key));
     this._form.hass = this._hass;
-    this._form.schema = EDITOR_SCHEMA;
+    this._form.schema = this._schema;
     this._form.data = this._data();
   }
 
@@ -469,9 +580,9 @@ class HouseholdMaintenanceCardEditor extends HTMLElement {
     ev.stopPropagation();
     const value = (ev.detail && ev.detail.value) || {};
     const config = { ...this._config };
-    for (const { name } of EDITOR_SCHEMA) {
+    const schema = this._schema || buildEditorSchema((key) => I18N.fr[key]);
+    for (const { name } of schema) {
       if (value[name] !== undefined) config[name] = value[name];
-      // A cleared text field comes back without the key: it means "no header".
       else if (name === "title") config.title = "";
       else delete config[name];
     }
@@ -484,15 +595,13 @@ if (!customElements.get("household-maintenance-card-editor")) {
   customElements.define("household-maintenance-card-editor", HouseholdMaintenanceCardEditor);
 }
 
-// The integration loads this file with `add_extra_js_url`; a leftover manual
-// Lovelace resource loads it a second time, which these guards make harmless.
 if (!customElements.get("household-maintenance-card")) {
   customElements.define("household-maintenance-card", HouseholdMaintenanceCard);
   window.customCards = window.customCards || [];
   window.customCards.push({
     type: "household-maintenance-card",
     name: "Household Maintenance",
-    description: "Tâches à faire bientôt, avec un bouton « Fait » et un lien vers le panel.",
+    description: I18N.fr["card.description"],
     preview: true,
     documentationURL: DOCUMENTATION_URL,
   });

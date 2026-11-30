@@ -20,9 +20,22 @@ In the panel, every user can:
 - open a task's details, including its completion history;
 - mark any task as done (**Fait**), optionally with the actual duration in minutes.
 
-Only administrators see the controls to create, edit, delete and trigger tasks; they are not shown to other users (see [Permissions](#permissions)). The task form covers every field of the [data model](#data-model): title, description, area, recurrence, due date, advance notice, estimated duration, effort, assignees and concrete risk. Assignees are picked from the Home Assistant users; leaving none selected keeps the task unassigned. Assignee names are shown when they are known, and no per-person lateness statistics are displayed.
+Only administrators see the controls to create, edit, delete and trigger tasks; they are not shown to other users (see [Permissions](#permissions)). The task form covers every field of the [data model](#data-model): title, description, area, recurrence, due date, advance notice, estimated duration, effort, assignees, concrete risk and, when editing, a "last time done" date recorded as a [declared completion](#declared-completions). Assignees are picked from the Home Assistant users; leaving none selected keeps the task unassigned. Assignee names are shown when they are known, and no per-person lateness statistics are displayed.
 
-The panel and the card refresh after every change through the `household_maintenance/subscribe` command, and every five minutes because statuses depend on the date. Labels are in French and dates are shown in the user's local time (or the server time zone when the Home Assistant profile asks for it). The frontend is plain JavaScript served by the integration: it loads nothing from the network.
+A task activated from the [catalog](#task-catalog) shows a **Recommendations** block in its details, visible to every user, with the template's current "why", steps, materials and precautions, even when the template is retired. When the template's recommended frequency has changed, administrators also see a banner offering to adopt or ignore the new interval (see [Frequency proposals](#frequency-proposals)).
+
+### Catalog tab
+
+Administrators get a second tab, **Catalogue**, hidden for other users. It lists the [task catalog](#task-catalog) in the user's language, with a category filter and a title search; retired templates are hidden. Each template shows its purpose, numbered steps, materials, precautions (highlighted), the recommended frequency with its reason, and the default effort, estimated duration and concrete risk. A badge **Actif ×N** shows how many tasks already link to the template, with the concerned areas.
+
+An administrator activates a template either one at a time or in a group:
+
+- **Activation unitaire** — **Activer** opens a form pre-filled with the template defaults: area, an optional due date, an optional "last time done", the frequency (interval templates only, with the recommended range shown alongside), and the editable title, estimated duration and assignees.
+- **Activation groupée** — checking several templates and pressing **Activer la sélection** shows one row per template with an editable area, due date, "last time done" and frequency, validated with a single `household_maintenance/activate` carrying every item. The operation is all-or-nothing: on error no task is created, the error is shown and the table is kept.
+- **Échéance laissée vide** — the date is computed by the backend (last time done plus frequency, otherwise now for a concrete-risk template, otherwise now plus frequency). The form shows this rule as help; nothing is computed on the client.
+- A non-blocking warning appears when a template is activated in an area where it is already active; validation stays possible.
+
+The panel and the card refresh after every change through the `household_maintenance/subscribe` command, and every five minutes because statuses depend on the date. The panel and the card are bilingual: labels are in French or English, chosen by the Home Assistant language (`fr*` gives French, anything else English), and dates and numbers use the user's locale (`Intl`). The frontend is plain JavaScript served by the integration: it loads nothing from the network.
 
 A GitHub Release is not required for a HACS custom repository. This integration is not submitted to the default HACS catalog.
 
@@ -57,7 +70,7 @@ areas:
 
 Existing configurations with only `type` and `limit` keep working with the defaults above.
 
-The card shows the first `limit` tasks of the computed order that match the filters, each with its title, status, area and estimated duration. The count in the header (« N à surveiller ») counts the tasks that match the filters, before `limit`. Every task has a **Fait** button that any user can press. The small minutes field next to it is optional: type the actual duration (1 to 1440 minutes) before pressing **Fait** (or press Enter in the field), or leave it empty to complete the task without a duration. The link at the bottom opens the panel (`/household-maintenance`).
+The card, its visual editor and the card picker entry are bilingual, like the panel: French or English from the Home Assistant language. The card shows the first `limit` tasks of the computed order that match the filters, each with its title, status, area and estimated duration. The count in the header (« N à surveiller ») counts the tasks that match the filters, before `limit`. Every task has a **Fait** button that any user can press. The small minutes field next to it is optional: type the actual duration (1 to 1440 minutes) before pressing **Fait** (or press Enter in the field), or leave it empty to complete the task without a duration. The link at the bottom opens the panel (`/household-maintenance`).
 
 The card is a summary only: creating, editing, deleting and sorting tasks happen in the panel.
 
