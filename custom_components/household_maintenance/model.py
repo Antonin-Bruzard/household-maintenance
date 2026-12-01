@@ -1,4 +1,4 @@
-"""Pure task model for Household Maintenance (store schema version 3).
+"""Pure task model for Household Maintenance (store schema version 4).
 
 This module deliberately imports nothing from Home Assistant so it can be
 unit-tested on its own. Every time-dependent function takes ``now`` (a
@@ -66,6 +66,11 @@ EVERY_WEEKS_RANGE = (1, 4)
 DEFAULT_EVERY_WEEKS = 1
 DEFAULT_WEEKLY_TIME = "08:00"
 _TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+# Year bound shared by every stored date (anchor, due_at, last_done_at), so
+# ``timedelta`` and timezone conversions cannot overflow (A17, S17).
+YEAR_MIN = 2000
+YEAR_MAX = 2100
 
 _FIELD_ORDER = (
     "title",
@@ -179,9 +184,12 @@ def _parse_anchor(anchor: Any) -> date:
     if not isinstance(anchor, str):
         raise ValueError("anchor must be an ISO date")
     try:
-        return date.fromisoformat(anchor)
+        parsed = date.fromisoformat(anchor)
     except ValueError as exc:
         raise ValueError("anchor must be an ISO date") from exc
+    if not YEAR_MIN <= parsed.year <= YEAR_MAX:
+        raise ValueError(f"anchor year must be between {YEAR_MIN} and {YEAR_MAX}")
+    return parsed
 
 
 def _week_occurrence(day: date, hour: int, minute: int, tz: Any) -> datetime:
@@ -971,3 +979,34 @@ def migrate_v2_to_v3(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
         raise ValueError("Stored v2 maintenance data is invalid")
     return {"tasks": [migrate_task_v2(task) for task in data.get("tasks", [])]}
+
+
+def migrate_v3_to_v4(data: Any) -> dict[str, Any]:
+    """Convert the whole v3 store payload to v4 (no-op: ``anchor`` is optional).
+
+    Version 4 introduces the ``weekly`` recurrence and its ``anchor`` field, but
+    no required field is added to existing tasks, so the migration only
+    validates the container and returns it unchanged.
+    """
+    if data is None:
+        return {"tasks": []}
+    if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
+        raise ValueError("Stored v3 maintenance data is invalid")
+    return data
+
+
+def validate_stored_task(task: Any) -> None:
+    """Validate one task read from ``.storage``; raise ``ValueError`` on corruption.
+
+    Re-checks the recurrence for every type and, for a ``weekly`` task, its
+    ``anchor``, so a corrupted stored task is rejected at load instead of
+    failing the list or the sensor later (S2, AUD-13).
+    """
+    if not isinstance(task, dict) or not isinstance(task.get("id"), str):
+        raise ValueError("Stored task is invalid")
+    recurrence = task.get("recurrence")
+    if not isinstance(recurrence, dict):
+        raise ValueError("Stored task recurrence is invalid")
+    validate_recurrence(recurrence)
+    if recurrence.get("type") == RECURRENCE_WEEKLY:
+        _parse_anchor(task.get("anchor"))

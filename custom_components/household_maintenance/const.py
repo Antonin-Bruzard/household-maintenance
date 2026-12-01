@@ -2,9 +2,10 @@ DOMAIN = "household_maintenance"
 STORAGE_KEY = f"{DOMAIN}.tasks"
 # Version 2: recurrence object, area, effort, assignees, concrete risk and
 # completion history. Version 3: catalog link (template_id,
-# template_revision_seen) and declared history entries. Older stores are
-# migrated on load (see store.py).
-STORAGE_VERSION = 3
+# template_revision_seen) and declared history entries. Version 4: the
+# "weekly" recurrence and its "anchor" field (no required field added, so the
+# v3 -> v4 migration is a no-op). Older stores are migrated on load (see store.py).
+STORAGE_VERSION = 4
 DATA_STORE = "store"
 # Read-only task template catalog shipped with the integration (see catalog.py).
 CATALOG_DIRECTORY = "catalog"

@@ -28,6 +28,8 @@ class _MaintenanceStorage(Store[dict[str, Any]]):
             data = model.migrate_v1_to_v2(data)
         if old_major_version < 3:
             data = model.migrate_v2_to_v3(data)
+        if old_major_version < 4:
+            data = model.migrate_v3_to_v4(data)
         return data
 
 
@@ -50,6 +52,8 @@ class MaintenanceStore:
             return
         if not isinstance(raw, dict) or not isinstance(raw.get("tasks", []), list):
             raise ValueError("Stored maintenance data is invalid")
+        for task in raw.get("tasks", []):
+            model.validate_stored_task(task)
         self._data = {"tasks": raw.get("tasks", [])}
 
     async def _async_save(self) -> None:

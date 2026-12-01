@@ -76,7 +76,7 @@ The card is a summary only: creating, editing, deleting and sorting tasks happen
 
 ## Data model
 
-Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 3). A task contains:
+Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 4). A task contains:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -147,7 +147,7 @@ Ties are broken by title (case-insensitive). `sort: "due"` orders by `due_at` on
 
 ### Migration from older storage versions
 
-Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 3. A version 1 store goes through both steps.
+Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 4. A version 1 store goes through all three steps.
 
 From version 1 to version 2:
 
@@ -161,6 +161,10 @@ From version 2 to version 3:
 - every task gets `template_id: null` and `template_revision_seen: null`;
 - every history entry gets `declared: false`;
 - nothing else changes.
+
+From version 3 to version 4:
+
+- nothing changes: the `weekly` recurrence and its `anchor` field are new but optional, so the migration is a no-op that only validates the store.
 
 ## Permissions
 
@@ -407,11 +411,11 @@ bash verify.sh
 
 `verify.sh` runs the unit tests, checks repository structure and Python/JavaScript syntax, and runs the legacy prototype regression tests. The unit tests need no Home Assistant:
 
-- `tests/test_model_v2.py`, `tests/test_model_catalog.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals and the v1 → v2 → v3 migrations;
+- `tests/test_model_v2.py`, `tests/test_model_catalog.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals and the v1 → v2 → v3 → v4 migrations;
 - `tests/test_catalog.py` tests the catalog loader in `catalog.py` against the fixtures in `tests/fixtures/catalog/`: every schema rule, fr/en consistency, `ids.lock`, language choice, and the empty catalog when the files are absent or invalid;
 - `tests/test_catalog_files.py` validates the shipped `catalog/*.json` files when they exist and checks that every id of `ids.lock` is present in both languages.
 
-`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration, then uses `scripts/verify_ha_runtime.py` to check the v1 → v3 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, and finally the v2 → v3 migration of a seeded version 2 store.
+`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration, then uses `scripts/verify_ha_runtime.py` to check the v1 → v4 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, and finally the v2 → v4 migration of a seeded version 2 store.
 
 For a disposable Home Assistant development instance, copy the repository's `custom_components/household_maintenance` directory into that instance's `config/custom_components/`, start Home Assistant, add the integration through Settings, create a task in the panel, restart the disposable instance, and confirm the task remains. Do not test against a production Home Assistant instance.
 

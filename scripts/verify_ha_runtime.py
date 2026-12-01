@@ -7,7 +7,7 @@ Usage:
 
 The workflow starts an isolated container with this repository copied to
 /config/custom_components. ``--seed-v1-store`` first writes a non-empty
-version 1 task store so the run proves the v1 -> v3 Store migration. It also
+version 1 task store so the run proves the v1 -> v4 Store migration. It also
 writes two throwaway automations that call the ``household_maintenance``
 actions when a CI event fires, so the run proves the user-less automation
 path of the actions, and copies the small test task catalog of
@@ -32,7 +32,7 @@ and the non-admin member (languages, retired flag, no ``sources``, the
 invalid item creates nothing, that non-admin users cannot activate, the
 ``last_done_at`` change of ``update``, and that catalog-linked tasks survive a
 restart. Finally it writes a version 2 store into the running container,
-restarts it and checks the v2 -> v3 migration.
+restarts it and checks the v2 -> v4 migration.
 
 It deliberately prints no bearer token. All credentials are throwaway CI
 values.
@@ -61,7 +61,7 @@ CONFIG_DIR = Path(os.environ.get("HA_CONFIG", ".ha-config"))
 CONTAINER = os.environ.get("HA_CONTAINER", "household-maintenance-ci")
 STORE_FILE = CONFIG_DIR / ".storage" / "household_maintenance.tasks"
 DOMAIN = "household_maintenance"
-STORAGE_VERSION = 3
+STORAGE_VERSION = 4
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_CATALOG = REPO_ROOT / "tests" / "fixtures" / "catalog"
 CI_CATALOG_DIR = CONFIG_DIR / "custom_components" / DOMAIN / "catalog"
@@ -146,7 +146,7 @@ V1_STORE = {
 
 
 # A non-empty store as written by the version 2 integration (1.0.x), loaded
-# last to prove the v2 -> v3 migration.
+# to prove the v2 -> v4 migration.
 V2_STORE = {
     "version": 2,
     "minor_version": 1,
@@ -166,6 +166,37 @@ V2_STORE = {
                 "assignees": [],
                 "concrete_risk": True,
                 "history": [{"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 55, "user_id": None}],
+                "done_at": None,
+                "created_at": "2029-01-01T00:00:00+00:00",
+                "updated_at": "2029-09-01T09:00:00+00:00",
+            }
+        ]
+    },
+}
+
+# A non-empty store as written by the version 3 integration (with catalog
+# links and declared history), loaded last to prove the v3 -> v4 no-op migration.
+V3_STORE = {
+    "version": 3,
+    "minor_version": 1,
+    "key": f"{DOMAIN}.tasks",
+    "data": {
+        "tasks": [
+            {
+                "id": "v3-gutters",
+                "title": "Check the gutters",
+                "description": None,
+                "area_id": None,
+                "recurrence": {"type": "interval", "days": 30},
+                "due_at": "2030-09-01T09:00:00+00:00",
+                "advance_notice_days": 7,
+                "estimated_minutes": 20,
+                "effort": "medium",
+                "assignees": [],
+                "concrete_risk": False,
+                "template_id": None,
+                "template_revision_seen": None,
+                "history": [{"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 20, "user_id": None, "declared": True}],
                 "done_at": None,
                 "created_at": "2029-01-01T00:00:00+00:00",
                 "updated_at": "2029-09-01T09:00:00+00:00",
@@ -971,7 +1002,7 @@ def write_store_in_container(payload: dict[str, Any]) -> None:
 
 
 def assert_v2_migration(token: str) -> None:
-    """Load a version 2 store after a restart and check the v2 -> v3 migration."""
+    """Load a version 2 store after a restart and check the v2 -> v4 migration."""
     write_store_in_container(V2_STORE)
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
     wait_for_home_assistant()
@@ -996,10 +1027,38 @@ def assert_v2_migration(token: str) -> None:
         if stored.get("data", {}).get("tasks", [{}])[0].get("history", [{}])[0].get("declared") is not False:
             fail(f"Stored v3 history lacks declared: {stored}")
         if len(ws.call({"type": f"{DOMAIN}/catalog"}).get("templates", [])) != len(TEST_CATALOG_IDS):
-            fail("Catalog is not loaded after the v2 -> v3 restart")
+            fail("Catalog is not loaded after the v2 -> v4 restart")
     finally:
         ws.close()
     print(f"Version 2 store was migrated to version {STORAGE_VERSION} on load.")
+
+
+def assert_v3_migration(token: str) -> None:
+    """Load a version 3 store after a restart and check the v3 -> v4 no-op migration."""
+    write_store_in_container(V3_STORE)
+    subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
+    wait_for_home_assistant()
+    ws = HomeAssistantWebSocket(token)
+    try:
+        wait_for_integration(ws)
+        tasks = list_tasks(ws)
+        if [task.get("id") for task in tasks] != ["v3-gutters"]:
+            fail(f"The seeded version 3 store was not loaded: {tasks}")
+        gutters = tasks[0]
+        if gutters.get("recurrence") != {"type": "interval", "days": 30} or gutters.get("anchor") is not None:
+            fail(f"v3 task fields changed during the v3 -> v4 migration: {gutters}")
+        if gutters.get("history") != [
+            {"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 20, "user_id": None, "declared": True}
+        ]:
+            fail(f"v3 declared history changed during the v3 -> v4 migration: {gutters}")
+        stored = read_store_file()
+        if stored.get("version") != STORAGE_VERSION:
+            fail(f"Store file was not rewritten as version {STORAGE_VERSION}: version={stored.get('version')}")
+        if "anchor" in stored.get("data", {}).get("tasks", [{}])[0]:
+            fail(f"v3 -> v4 migration must not add an anchor to a non-weekly task: {stored}")
+    finally:
+        ws.close()
+    print(f"Version 3 store was migrated to version {STORAGE_VERSION} on load.")
 
 
 def exercise_runtime(token: str) -> None:
@@ -1075,6 +1134,7 @@ def exercise_runtime(token: str) -> None:
     print("Tasks, history and catalog links survived restart; delete operation also succeeded.")
 
     assert_v2_migration(token)
+    assert_v3_migration(token)
 
 
 def main(argv: list[str]) -> int:

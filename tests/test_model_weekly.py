@@ -251,5 +251,59 @@ class WeeklyTemplateTest(unittest.TestCase):
         self.assertIsNone(model.frequency_proposal(task, template))
 
 
+class AnchorBoundTest(unittest.TestCase):
+    def test_anchor_year_is_bounded(self) -> None:
+        recurrence = weekly()
+        for bad_anchor in ("1999-12-31", "2101-01-01"):
+            with self.subTest(anchor=bad_anchor), self.assertRaisesRegex(ValueError, "anchor year"):
+                model.next_weekly_occurrence(recurrence, bad_anchor, MONDAY)
+        for anchor in ("2000-01-03", "2100-12-27"):
+            with self.subTest(anchor=anchor):
+                model.next_weekly_occurrence(recurrence, anchor, MONDAY)
+
+    def test_anchor_must_be_an_iso_date(self) -> None:
+        for bad in ("not-a-date", 20261116, None):
+            with self.subTest(anchor=bad), self.assertRaises(ValueError):
+                model.next_weekly_occurrence(weekly(), bad, MONDAY)
+
+
+class StoredTaskValidationTest(unittest.TestCase):
+    def _task(self):
+        return model.build_task({"title": "Bins", "recurrence": weekly()}, task_id="x", now=MONDAY)
+
+    def test_valid_stored_tasks_pass(self) -> None:
+        model.validate_stored_task(self._task())
+        model.validate_stored_task(model.build_task({"title": "Once", "recurrence": {"type": "once"}}, task_id="o", now=MONDAY))
+
+    def test_corrupted_stored_weekly_task_is_rejected(self) -> None:
+        good = self._task()
+        corrupt = [
+            {**good, "recurrence": {"type": "weekly", "weekdays": [7], "every_weeks": 1, "time": "08:00"}},
+            {**good, "recurrence": {"type": "weekly", "weekdays": [0], "every_weeks": 5, "time": "08:00"}},
+            {**good, "recurrence": {"type": "weekly", "weekdays": [0], "every_weeks": 1, "time": "25:00"}},
+            {**good, "anchor": "1999-11-15"},
+            {**good, "anchor": "not-a-date"},
+            {**good, "recurrence": {"type": "interval", "days": 0}},
+            {**good, "recurrence": "weekly"},
+            {"id": "x"},
+        ]
+        for bad in corrupt:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                model.validate_stored_task(bad)
+
+
+class MigrateV3ToV4Test(unittest.TestCase):
+    def test_no_op_preserves_the_data(self) -> None:
+        v3 = {"tasks": [{"id": "a", "recurrence": {"type": "interval", "days": 30}}]}
+        self.assertEqual(model.migrate_v3_to_v4(v3), v3)
+        self.assertEqual(model.migrate_v3_to_v4(None), {"tasks": []})
+        self.assertEqual(model.migrate_v3_to_v4({"tasks": []}), {"tasks": []})
+
+    def test_rejects_invalid_container(self) -> None:
+        for invalid in ({"tasks": "nope"}, [], "tasks"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                model.migrate_v3_to_v4(invalid)
+
+
 if __name__ == "__main__":
     unittest.main()
