@@ -2,7 +2,7 @@
 
 Grille d'architecture du projet. Chaque règle a un numéro stable (`A1`, `A2`…), cité dans les briefs et les revues. Ne renumérote pas : une règle supprimée laisse son numéro vide, une nouvelle prend le suivant.
 
-Les règles marquées `[à valider]` sont proposées par l'audit du 2026-12-01 (`docs/audit-2026-12-01.md`) sans être déjà établies par la doc ou le code. Les règles marquées « Décision du 2026-12-01 » ont été tranchées par l'utilisateur (voir la section « Décisions du 2026-12-01 » du rapport d'audit). Les autres citent leur source.
+Les règles marquées « Décision du 2026-12-01 » ont été proposées par l'audit du 2026-12-01 puis validées par l'utilisateur (voir la section « Décisions du 2026-12-01 » de `docs/audit-2026-12-01.md`). Les autres citent leur source dans la doc ou le code.
 
 Périmètre livré : `custom_components/household_maintenance/` (seul dossier installé par HACS). `prototype/` et `demo.py` restent dans le dépôt mais ne sont pas livrés.
 
@@ -34,13 +34,13 @@ tous ──▶ const.py
 ```
 
 - **A2** : `model.py` et `catalog.py` n'importent rien de `homeassistant` ; tout ce qui dépend du temps reçoit `now` en paramètre. (Source : `model.py:3-6`, README « The unit tests need no Home Assistant ».)
-- **A3** : pas de dépendance circulaire. `model.py` et `catalog.py` n'importent aucun autre module du paquet ; `store.py` n'importe ni `__init__.py` ni `sensor.py`. (Source : imports observés ; `[à valider]` comme règle écrite.)
+- **A3** : pas de dépendance circulaire. `model.py` et `catalog.py` n'importent aucun autre module du paquet ; `store.py` n'importe ni `__init__.py` ni `sensor.py`. (Source : imports observés. (Décision du 2026-12-01.))
 - **A4** : le frontend ne lit et n'écrit les tâches que par les commandes WebSocket `household_maintenance/*` ; il ne lit pas `.storage` ni le bus d'événements brut. (Source : README « WebSocket API », `__init__.py:113-131`.)
 
 ## Conventions de nommage
 
 - **A5** : fichiers Python en `snake_case.py` ; fichiers JS du frontend en `kebab-case.js` ; commandes WebSocket `household_maintenance/<verbe>` ; constantes partagées dans `const.py`. (Source : code observé.)
-- **A6** : convention Home Assistant pour les fonctions : coroutine ou callback de boucle préfixé `async_`, helper privé préfixé `_`. (Source : code observé ; `[à valider]` comme règle écrite.)
+- **A6** : convention Home Assistant pour les fonctions : coroutine ou callback de boucle préfixé `async_`, helper privé préfixé `_`. (Source : code observé. (Décision du 2026-12-01.))
 
 ## Où va quoi
 
@@ -70,7 +70,7 @@ tous ──▶ const.py
 - **A13** : un id de modèle du catalogue n'est jamais renommé, réutilisé ni retiré ; `ids.lock` ne fait que grandir ; un modèle se retire par `retired: true`. (Source : README « Identifiers ».)
 - **A14** : le frontend est en JavaScript natif servi par l'intégration, sans étape de build et sans chargement réseau. (Source : README « loads nothing from the network ».)
 - **A15** : `prototype/` et `demo.py` ne sont ni importés par `custom_components/` ni livrés. (Source : README « Development and verification » ; `grep -rn prototype custom_components/` ne trouve qu'une docstring.)
-- **A16** : tout ce que `async_setup_entry` enregistre (panneau, URL JS extra, actions, données `hass.data`) est retiré dans `async_unload_entry`, pour qu'un rechargement de l'entrée fonctionne sans redémarrer Home Assistant. `[à valider]`
+- **A16** : tout ce que `async_setup_entry` enregistre (panneau, URL JS extra, actions, données `hass.data`) est retiré dans `async_unload_entry`, pour qu'un rechargement de l'entrée fonctionne sans redémarrer Home Assistant. (Décision du 2026-12-01.)
 - **A17** : toute valeur numérique, date ou texte acceptée par `model.py` a une borne explicite, pour que `timedelta` et les conversions de fuseau ne puissent pas déborder. Bornes fixées : intervalle `recurrence.days` (et `recurrence_days` d'activation) de 1 à 3650 jours ; `advance_notice_days` de 0 à 365 ; années de `due_at` et `last_done_at` de 2000 à 2100 ; `title` ≤ 200 caractères ; `description` ≤ 4000 caractères ; `history` ≤ 100 entrées par tâche (S18). Le détail et le comportement en cas de dépassement sont dans S17. (Décision du 2026-12-01.)
 - **A18** : un changement du contrat WebSocket, des actions ou du format stocké est documenté dans `README.md` et couvert par `scripts/verify_ha_runtime.py` ; un changement incompatible est une version majeure. (Source : README « Releases and versioning ».)
 - **A19** : la version vient de `manifest.json`, est changée par `scripts/bump_version.py` avec son entrée `CHANGELOG.md` ; le tag et la release GitHub sont créés seulement par `.github/workflows/release.yml`. (Source : README « Releases and versioning ».)
@@ -95,4 +95,4 @@ Le dépôt n'a pas de dossier `docs/adr/`. Les décisions ci-dessous sont recons
 | D-11 | 2026-12-01 | CI : toutes les actions épinglées par SHA, `permissions: contents: read` par défaut, mises à jour par Dependabot (S25, S26). | Audit AUD-03 ; décision de l'utilisateur. |
 | D-12 | 2026-12-01 | Le catalogue est livré avant la prochaine release ; `verify.sh` échoue s'il manque (A21). | Audit AUD-06 ; décision de l'utilisateur. |
 
-- **A20** : le code respecte les décisions ci-dessus ; un changement de décision passe par une nouvelle ligne de ce tableau (ou un ADR dans `docs/adr/` si le dossier est créé). `[à valider]`
+- **A20** : le code respecte les décisions ci-dessus ; un changement de décision passe par une nouvelle ligne de ce tableau (ou un ADR dans `docs/adr/` si le dossier est créé). (Décision du 2026-12-01.)

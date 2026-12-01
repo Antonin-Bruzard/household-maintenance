@@ -2,7 +2,7 @@
 
 Grille de sécurité du projet. Chaque règle a un numéro stable (`S1`, `S2`…), cité dans les briefs et les revues. Ne renumérote pas.
 
-Les règles marquées `[à valider]` sont proposées par l'audit du 2026-12-01 (`docs/audit-2026-12-01.md`) sans être déjà établies par la doc ou le code. Les règles marquées « Décision du 2026-12-01 » ont été tranchées par l'utilisateur (voir la section « Décisions du 2026-12-01 » du rapport d'audit). Les autres citent leur source.
+Les règles marquées « Décision du 2026-12-01 » ont été proposées par l'audit du 2026-12-01 puis validées par l'utilisateur (voir la section « Décisions du 2026-12-01 » de `docs/audit-2026-12-01.md`). Les autres citent leur source dans la doc ou le code.
 
 Contexte : intégration Home Assistant locale, distribuée par HACS depuis un dépôt GitHub **public**. Elle n'ouvre aucun port, n'appelle aucun service externe et n'a aucune dépendance Python ni JavaScript tierce à l'exécution. Ses utilisateurs sont les comptes Home Assistant de l'installation (administrateurs et membres du foyer).
 
@@ -61,18 +61,18 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
   - `description` : au plus 4000 caractères après `strip()`, ou null.
   (Décision du 2026-12-01.)
 - **S18** : l'historique **stocké** d'une tâche garde au plus **N = 100** entrées : à chaque ajout (complétion ou date déclarée), les entrées les plus anciennes par `completed_at` sont supprimées au-delà de 100, déclarées comprises. La dernière complétion (`last_completed_at`) n'est donc jamais perdue. Choix de N : 100 entrées couvrent environ 3 mois pour une tâche quotidienne, 2 ans pour une tâche hebdomadaire et 8 ans pour une tâche mensuelle, pour environ 13 Ko par tâche dans `.storage` et dans chaque réponse `list`. (Décision du 2026-12-01 pour le plafond ; valeur N proposée par l'audit.)
-- **S29** : le nombre de tâches stockées est borné (ex. 1000), pour que `list` et la réécriture complète de `.storage` restent rapides. `[à valider]`
+- **S29** : le nombre de tâches stockées est borné à 1000, pour que `list` et la réécriture complète de `.storage` restent rapides. (Décision du 2026-12-01.)
 - **S19** : les données stockées et le catalogue sont traités comme non fiables à l'affichage (voir S20), même s'ils viennent d'un administrateur.
 
 ### Frontend (XSS)
 
-- **S20** : le panneau et la carte construisent le DOM avec le helper `h()` (`createElement`, `textContent`, `setAttribute`) ; interdits : `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, et toute URL `href` / `src` construite à partir d'une donnée de tâche ou du catalogue. Vérification : `grep -rnE "innerHTML|outerHTML|insertAdjacentHTML|document.write|eval\(|new Function" custom_components/household_maintenance/frontend/` doit être vide. (Observé dans le code ; `[à valider]` comme règle écrite.)
+- **S20** : le panneau et la carte construisent le DOM avec le helper `h()` (`createElement`, `textContent`, `setAttribute`) ; interdits : `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, et toute URL `href` / `src` construite à partir d'une donnée de tâche ou du catalogue. Vérification : `grep -rnE "innerHTML|outerHTML|insertAdjacentHTML|document.write|eval\(|new Function" custom_components/household_maintenance/frontend/` doit être vide. (Observé dans le code. (Décision du 2026-12-01.))
 - **S21** : les `sources` du catalogue (URL externes) ne sont jamais envoyées aux clients. (Source : README « Sources justify the content; they are never sent to Home Assistant clients », `catalog.py:383-385`.)
 
 ### Données personnelles
 
 - **S22** : tout compte Home Assistant du foyer, invités compris, voit toutes les tâches, leurs descriptions et leur historique avec `user_id`. C'est voulu : ne pas filtrer la projection `list` par rôle. Ces données restent dans `.storage` de Home Assistant ; elles ne sont ni journalisées en entier, ni envoyées hors de l'instance. (Décision du 2026-12-01.)
-- **S30** : les attributs du capteur `sensor.household_maintenance_due`, enregistrés par le recorder de HA, ne contiennent ni `assignees`, ni `history`, ni `description`. `[à valider]`
+- **S30** : les attributs du capteur `sensor.household_maintenance_due`, enregistrés par le recorder de HA, ne contiennent ni `assignees`, ni `history`, ni `description`. (Décision du 2026-12-01.)
 - **S23** : les tests et fixtures n'utilisent que des données factices (titres génériques, UUID générés). (Source : `tests/fixtures/`.)
 
 ### CI, scripts et livraison
@@ -80,6 +80,6 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 - **S24** : les identifiants de `scripts/verify_ha_runtime.py` sont jetables, servent uniquement au conteneur HA de CI lancé pour le job, et ne sont réutilisés nulle part. Aucun test ne vise une instance Home Assistant de production. (Source : `scripts/verify_ha_runtime.py:37-38`, README « Do not test against a production Home Assistant instance ».)
 - **S25** : chaque workflow déclare en tête `permissions: contents: read` (ou `permissions: {}`) ; un job n'élargit ses droits qu'au besoin, au niveau du job. Seul le job `release` de `release.yml` a `contents: write`. (Décision du 2026-12-01 ; `release.yml:7-14` déjà conforme.)
 - **S26** : toutes les actions GitHub (officielles et tierces) sont épinglées par SHA de commit complet, avec le tag en commentaire (`uses: owner/action@<sha> # v4.2.2`). Les mises à jour passent par Dependabot (écosystème `github-actions` dans `.github/dependabot.yml`). (Décision du 2026-12-01.)
-- **S27** : les scripts (`scripts/*.py`, `verify.sh`, workflows) passent les arguments en liste à `subprocess` et ne construisent pas de commande shell avec une donnée externe. (Source : `scripts/verify_ha_runtime.py:423-424`, `scripts/bump_version.py:48` ; `[à valider]` comme règle écrite.)
+- **S27** : les scripts (`scripts/*.py`, `verify.sh`, workflows) passent les arguments en liste à `subprocess` et ne construisent pas de commande shell avec une donnée externe. (Source : `scripts/verify_ha_runtime.py:423-424`, `scripts/bump_version.py:48`. (Décision du 2026-12-01.))
 - **S28** : seul `custom_components/household_maintenance/` est livré par HACS ; `prototype/` et `demo.py` n'y sont pas copiés, et `demo.py` n'écoute que sur `127.0.0.1`. (Source : README « Development and verification », `prototype/household_maintenance/local_demo.py:24`.)
-- **S31** : les outils installés en CI ont une version fixée (`pip install <paquet>==<version>`, image Docker par `@sha256:`). `[à valider]`
+- **S31** : les outils installés en CI ont une version fixée (`pip install <paquet>==<version>`, image Docker par `@sha256:`). (Décision du 2026-12-01.)
