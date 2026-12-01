@@ -71,6 +71,8 @@ TEST_CATALOG_IDS = [
     "shower-seal-check",
     "washing-machine-filter",
     "light-bulb-dusting",
+    "pet-water-bowl",
+    "air-purifier-filter",
 ]
 EVENT_UPDATED = f"{DOMAIN}_updated"
 SENSOR_ENTITY = f"sensor.{DOMAIN}_due"

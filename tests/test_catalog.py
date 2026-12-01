@@ -53,7 +53,7 @@ class FixtureCatalogTest(unittest.TestCase):
         fr_ids = [t["id"] for t in self.catalog.templates["fr"]]
         en_ids = [t["id"] for t in self.catalog.templates["en"]]
         self.assertEqual(fr_ids, en_ids)
-        self.assertEqual(len(fr_ids), 5)
+        self.assertEqual(len(fr_ids), 7)
         self.assertFalse(self.catalog.is_empty)
 
     def test_resolves_language_and_retired_templates(self) -> None:
@@ -90,7 +90,7 @@ class DocumentValidationTest(unittest.TestCase):
     def test_fixtures_are_valid(self) -> None:
         for language in catalog.LANGUAGES:
             with self.subTest(language=language):
-                self.assertEqual(len(catalog.validate_document(fixture(language), language)), 5)
+                self.assertEqual(len(catalog.validate_document(fixture(language), language)), 7)
 
     def test_document_level_violations(self) -> None:
         cases = {
@@ -201,6 +201,30 @@ class DocumentValidationTest(unittest.TestCase):
         with self.assertRaises(catalog.CatalogError):
             catalog.validate_document(document, "fr")
 
+    def test_frequency_range_is_bounded_to_twice_min(self) -> None:
+        self.assert_rejected(lambda t: t["frequency"].update(min_days=14, max_days=60), "at most 2 times")
+        # min_days == max_days stays valid
+        document = fixture("fr")
+        target = next(t for t in document["templates"] if t["id"] == "kitchen-hood-filter")
+        target["frequency"].update(min_days=45, max_days=45)
+        catalog.validate_document(document, "fr")
+
+    def test_frequency_basis_must_be_source_or_usage(self) -> None:
+        self.assert_rejected(lambda t: t["frequency"].update(basis="annual"), "basis must be one of")
+        self.assert_rejected(lambda t: t["frequency"].update(basis=""), "basis must be one of")
+
+    def test_usage_basis_needs_no_frequency_source(self) -> None:
+        document = fixture("fr")
+        target = next(t for t in document["templates"] if t["id"] == "kitchen-hood-filter")
+        target["frequency"]["basis"] = "usage"
+        target["sources"][0]["covers"] = ["steps"]
+        catalog.validate_document(document, "fr")
+
+    def test_source_basis_still_requires_a_frequency_source(self) -> None:
+        self.assert_rejected(
+            lambda t: t["sources"][0].update(covers=["steps"]), "no source covers the frequency"
+        )
+
     def test_recommendation_violations(self) -> None:
         def rec(**values):
             return lambda t: t["recommendations"].update(values)
@@ -278,6 +302,9 @@ class ConsistencyTest(unittest.TestCase):
                 self.assert_inconsistent(mutate, key)
         self.assert_inconsistent(lambda en: en[0]["sources"][0].update(covers=["frequency"]), "sources")
         self.assert_inconsistent(lambda en: en[0]["defaults"]["recurrence"].update(days=44), "defaults")
+
+    def test_frequency_basis_must_match(self) -> None:
+        self.assert_inconsistent(lambda en: en[0]["frequency"].update(basis="usage"), "frequency")
 
 
 class IdsLockTest(unittest.TestCase):
