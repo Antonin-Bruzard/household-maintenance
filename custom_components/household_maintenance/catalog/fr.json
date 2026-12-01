@@ -69,7 +69,7 @@
       ]
     },
     {
-      "id": "kitchen-dishes",
+      "id": "kitchen-dishes-wash",
       "revision": 1,
       "retired": false,
       "category": "kitchen",
@@ -77,7 +77,7 @@
         "kitchen"
       ],
       "defaults": {
-        "title": "Faire la vaisselle ou lancer et vider le lave-vaisselle",
+        "title": "Faire la vaisselle ou lancer le lave-vaisselle",
         "description": null,
         "recurrence": {
           "type": "interval",
@@ -98,8 +98,7 @@
         "steps": [
           "Débarrasser et racler les restes dans la poubelle",
           "Remplir et lancer le lave-vaisselle, ou laver à l'eau chaude savonneuse",
-          "Rincer et laisser sécher sur l'égouttoir",
-          "Vider le lave-vaisselle et ranger la vaisselle propre"
+          "Rincer et laisser sécher sur l'égouttoir"
         ],
         "materials": [
           "Liquide vaisselle ou tablettes",
@@ -124,6 +123,105 @@
           "title": "Cleaning (Food Standards Scotland)",
           "url": "https://www.foodstandards.gov.scot/consumer-advice/food-safety/food-safety-in-the-kitchen/cleaning",
           "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kitchen-dishwasher-empty",
+      "revision": 1,
+      "retired": false,
+      "category": "kitchen",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Vider le lave-vaisselle",
+        "description": "Déclenché à la fin du cycle du lave-vaisselle.",
+        "recurrence": {
+          "type": "triggered"
+        },
+        "advance_notice_days": 0,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "Vider le lave-vaisselle dès la fin du cycle libère l'appareil et évite que la vaisselle reste dans un environnement humide.",
+        "steps": [
+          "Sortir la vaisselle propre et la ranger",
+          "Vérifier qu'aucun débris ne bloque les bras d'aspersion",
+          "Essuyer un éventuel reste d'eau au fond de la cuve"
+        ],
+        "materials": [],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Why is cleaning important (Food Standards Agency, GOV.UK)",
+          "url": "https://www.gov.uk/government/publications/why-is-cleaning-important/why-is-cleaning-important",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kitchen-dishwasher-filter",
+      "revision": 1,
+      "retired": false,
+      "category": "kitchen",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Nettoyer le filtre du lave-vaisselle",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 11
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 7,
+        "max_days": 14,
+        "reason": "Bosch conseille de nettoyer le filtre au moins toutes les deux semaines ; un passage hebdomadaire évite de laver avec des restes alimentaires."
+      },
+      "recommendations": {
+        "why": "Un filtre propre garde une vaisselle bien lavée et évite les mauvaises odeurs.",
+        "steps": [
+          "Retirer le panier inférieur",
+          "Dévisser le filtre au fond de la cuve et le sortir",
+          "Séparer les éléments et les rincer sous le robinet avec une petite brosse",
+          "Remonter le filtre et le revisser",
+          "Lancer un programme d'entretien environ tous les deux mois"
+        ],
+        "materials": [
+          "Petite brosse",
+          "Produit d'entretien pour lave-vaisselle (facultatif)"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "How to clean a dishwasher (Bosch UK)",
+          "url": "https://www.bosch-home.co.uk/en/c/spotlight/bltdb88363c39b11bb1/customer-service/dishwasher-hub/clean-dishwasher",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        },
+        {
+          "title": "Cleaning your dishwasher filter (Bosch Canada)",
+          "url": "https://bosch-home.ca/en/service/get-support/cleaning-filter",
+          "covers": [
+            "frequency",
             "steps"
           ]
         }
@@ -253,65 +351,6 @@
       ]
     },
     {
-      "id": "kitchen-dishwasher-filter",
-      "revision": 1,
-      "retired": false,
-      "category": "kitchen",
-      "room_kinds": [
-        "kitchen"
-      ],
-      "defaults": {
-        "title": "Nettoyer le filtre du lave-vaisselle",
-        "description": null,
-        "recurrence": {
-          "type": "interval",
-          "days": 37
-        },
-        "advance_notice_days": 2,
-        "estimated_minutes": 10,
-        "effort": "low",
-        "concrete_risk": false
-      },
-      "frequency": {
-        "min_days": 14,
-        "max_days": 60,
-        "reason": "Bosch conseille au moins toutes les deux semaines (Royaume-Uni) ou tous les quelques mois (Canada) : à ajuster selon la quantité de restes."
-      },
-      "recommendations": {
-        "why": "Un filtre propre garde une vaisselle bien lavée et évite les mauvaises odeurs.",
-        "steps": [
-          "Retirer le panier inférieur",
-          "Dévisser le filtre au fond de la cuve et le sortir",
-          "Séparer les éléments et les rincer sous le robinet avec une petite brosse",
-          "Remonter le filtre et le revisser",
-          "Lancer un programme d'entretien environ tous les deux mois"
-        ],
-        "materials": [
-          "Petite brosse",
-          "Produit d'entretien pour lave-vaisselle (facultatif)"
-        ],
-        "precautions": []
-      },
-      "sources": [
-        {
-          "title": "How to clean a dishwasher (Bosch UK)",
-          "url": "https://www.bosch-home.co.uk/en/c/spotlight/bltdb88363c39b11bb1/customer-service/dishwasher-hub/clean-dishwasher",
-          "covers": [
-            "frequency",
-            "steps"
-          ]
-        },
-        {
-          "title": "Cleaning your dishwasher filter (Bosch Canada)",
-          "url": "https://bosch-home.ca/en/service/get-support/cleaning-filter",
-          "covers": [
-            "frequency",
-            "steps"
-          ]
-        }
-      ]
-    },
-    {
       "id": "kitchen-fridge-clean",
       "revision": 1,
       "retired": false,
@@ -324,7 +363,7 @@
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 60
+          "days": 75
         },
         "advance_notice_days": 3,
         "estimated_minutes": 30,
@@ -332,7 +371,7 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 30,
+        "min_days": 60,
         "max_days": 90,
         "reason": "L'université d'État de l'Oregon conseille un nettoyage complet tous les deux mois environ ; Que Choisir, un dégivrage tous les 3 mois pour un appareil sans froid ventilé."
       },
@@ -385,7 +424,7 @@
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 60
+          "days": 45
         },
         "advance_notice_days": 3,
         "estimated_minutes": 30,
@@ -394,7 +433,7 @@
       },
       "frequency": {
         "min_days": 30,
-        "max_days": 90,
+        "max_days": 60,
         "reason": "Electrolux conseille idéalement d'essuyer la cavité après chaque usage, et aucune source ne fixe de rythme pour le nettoyage complet : à ajuster selon l'encrassement."
       },
       "recommendations": {
@@ -436,6 +475,126 @@
       ]
     },
     {
+      "id": "kitchen-microwave-clean",
+      "revision": 1,
+      "retired": false,
+      "category": "kitchen",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Nettoyer le micro-ondes",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 42
+        },
+        "advance_notice_days": 3,
+        "estimated_minutes": 15,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 28,
+        "max_days": 56,
+        "reason": "Pas de norme : fréquence courante, à ajuster selon l'usage et les projections.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Un micro-ondes propre évite les odeurs et la cuisson dans des résidus.",
+        "steps": [
+          "Débrancher l'appareil",
+          "Chauffer un bol d'eau additionnée de citron 2 à 3 minutes pour décoller les résidus",
+          "Essuyer l'intérieur avec une éponge humide",
+          "Laver le plateau tournant à l'eau chaude savonneuse",
+          "Essuyer les parois extérieures et le joint"
+        ],
+        "materials": [
+          "Bol",
+          "Éponge",
+          "Citron ou vinaigre blanc"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Why is cleaning important (Food Standards Agency, GOV.UK)",
+          "url": "https://www.gov.uk/government/publications/why-is-cleaning-important/why-is-cleaning-important",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kitchen-siphon-clean",
+      "revision": 1,
+      "retired": false,
+      "category": "kitchen",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Démonter et curer le siphon",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 75
+        },
+        "advance_notice_days": 3,
+        "estimated_minutes": 20,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 60,
+        "max_days": 90,
+        "reason": "Which? conseille de bien nettoyer le siphon tous les quelques mois ; intervenir plus tôt si l'eau s'évacue lentement."
+      },
+      "recommendations": {
+        "why": "Un siphon entretenu évite les bouchons et les mauvaises odeurs de l'évier.",
+        "steps": [
+          "Placer une bassine sous le siphon de l'évier",
+          "Dévisser le culot du siphon, le vider et le rincer",
+          "Revisser à la main en vérifiant le joint",
+          "Faire couler l'eau pour contrôler l'absence de fuite"
+        ],
+        "materials": [
+          "Bassine",
+          "Gants",
+          "Vieille brosse à dents"
+        ],
+        "precautions": [
+          "Éviter les déboucheurs chimiques, qui sont des produits dangereux ; si un produit est utilisé, porter gants et lunettes, aérer et ne jamais le mélanger à un autre produit"
+        ]
+      },
+      "sources": [
+        {
+          "title": "How to unblock a sink, and what you should never pour down your drain (Which?)",
+          "url": "https://www.which.co.uk/news/article/how-to-unblock-a-sink-a7aDE8S5nR3T",
+          "covers": [
+            "frequency",
+            "steps",
+            "precautions"
+          ]
+        },
+        {
+          "title": "Entretien courant et réparations locatives à la charge du locataire (Service-Public.fr)",
+          "url": "https://www.service-public.gouv.fr/particuliers/vosdroits/F31697",
+          "covers": [
+            "steps"
+          ]
+        },
+        {
+          "title": "Use household chemicals safely (Health Canada)",
+          "url": "https://www.canada.ca/en/health-canada/services/home-safety/household-chemical-safety.html",
+          "covers": [
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
       "id": "bathroom-sink-mirror",
       "revision": 1,
       "retired": false,
@@ -456,7 +615,7 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 4,
+        "min_days": 5,
         "max_days": 10,
         "reason": "Which? conseille un nettoyage hebdomadaire du lavabo et des miroirs ; à ajuster selon l'usage."
       },
@@ -532,7 +691,7 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 4,
+        "min_days": 5,
         "max_days": 10,
         "reason": "Which? conseille un nettoyage complet une fois par semaine pour une famille, et un coup de brosse entre deux si besoin."
       },
@@ -583,43 +742,43 @@
       ]
     },
     {
-      "id": "bathroom-drain-trap",
+      "id": "bathroom-drain-clean",
       "revision": 1,
       "retired": false,
       "category": "bathroom",
       "room_kinds": [
-        "bathroom",
-        "kitchen"
+        "bathroom"
       ],
       "defaults": {
-        "title": "Nettoyer les siphons et prévenir les bouchons",
+        "title": "Nettoyer la bonde",
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 60
+          "days": 18
         },
-        "advance_notice_days": 3,
-        "estimated_minutes": 20,
+        "advance_notice_days": 1,
+        "estimated_minutes": 10,
         "effort": "low",
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 30,
-        "max_days": 90,
-        "reason": "Which? conseille de bien nettoyer le siphon tous les quelques mois ; intervenir plus tôt si l'eau s'évacue lentement."
+        "min_days": 14,
+        "max_days": 21,
+        "reason": "Pas de norme stricte : les cheveux encrassent vite la bonde de la salle de bain, un passage toutes les 2 à 3 semaines évite que l'eau s'écoule mal.",
+        "basis": "usage"
       },
       "recommendations": {
-        "why": "Un siphon entretenu évite les bouchons et les mauvaises odeurs.",
+        "why": "Les cheveux encrassent vite la bonde et ralentissent l'écoulement de l'eau.",
         "steps": [
-          "Retirer cheveux et dépôts visibles de la bonde",
-          "Placer une bassine sous le siphon du lavabo",
-          "Dévisser le culot du siphon, le vider et le rincer",
-          "Revisser à la main en vérifiant le joint, puis faire couler l'eau pour contrôler l'absence de fuite"
+          "Retirer cheveux et dépôts visibles de la bonde et de son couvercle",
+          "Déclipser ou dévisser le couvercle de la bonde si possible",
+          "Nettoyer le mécanisme avec une vieille brosse à dents",
+          "Remettre le couvercle et faire couler l'eau pour vérifier l'écoulement",
+          "Installer un récupérateur de cheveux pour espacer les nettoyages"
         ],
         "materials": [
-          "Bassine",
-          "Gants",
-          "Vieille brosse à dents"
+          "Vieille brosse à dents",
+          "Gants"
         ],
         "precautions": [
           "Éviter les déboucheurs chimiques, qui sont des produits dangereux ; si un produit est utilisé, porter gants et lunettes, aérer et ne jamais le mélanger à un autre produit"
@@ -630,7 +789,6 @@
           "title": "How to unblock a sink, and what you should never pour down your drain (Which?)",
           "url": "https://www.which.co.uk/news/article/how-to-unblock-a-sink-a7aDE8S5nR3T",
           "covers": [
-            "frequency",
             "steps",
             "precautions"
           ]
@@ -652,7 +810,76 @@
       ]
     },
     {
-      "id": "floors-vacuum-main",
+      "id": "bathroom-shower-clean",
+      "revision": 1,
+      "retired": false,
+      "category": "bathroom",
+      "room_kinds": [
+        "bathroom"
+      ],
+      "defaults": {
+        "title": "Nettoyer la douche",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 21
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 20,
+        "effort": "medium",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 14,
+        "max_days": 28,
+        "reason": "Pas de norme stricte : la fréquence dépend de l'usage et de la dureté de l'eau, à ajuster selon le foyer.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Nettoyer la douche régulièrement limite le calcaire, le savon incrusté et les moisissures.",
+        "steps": [
+          "Aérer la pièce",
+          "Appliquer un nettoyant doux sur parois, robinetterie et receveur",
+          "Frotter puis rincer à l'eau claire",
+          "Essuyer les parois avec une raclette pour limiter le calcaire",
+          "Nettoyer le pommeau s'il est entartré"
+        ],
+        "materials": [
+          "Nettoyant doux",
+          "Éponge",
+          "Raclette"
+        ],
+        "precautions": [
+          "Ne jamais mélanger l'eau de Javel avec un produit acide (détartrant, vinaigre) ou ammoniaqué : cela dégage un gaz toxique",
+          "Porter des gants et aérer pendant et après l'utilisation de produits ménagers"
+        ]
+      },
+      "sources": [
+        {
+          "title": "13 things you should clean every week in your home (Which?)",
+          "url": "https://www.which.co.uk/news/article/things-you-should-clean-every-week-in-your-home-anLaT7Y2YyeY",
+          "covers": [
+            "steps"
+          ]
+        },
+        {
+          "title": "Eaux et extraits de Javel, fiche toxicologique FT 157, caractéristiques (INRS)",
+          "url": "https://www.inrs.fr/accueil/publications/bdd/fichetox/fiche.html?refINRS=FICHETOX_157&section=caracteristiques",
+          "covers": [
+            "precautions"
+          ]
+        },
+        {
+          "title": "Use household chemicals safely (Health Canada)",
+          "url": "https://www.canada.ca/en/health-canada/services/home-safety/household-chemical-safety.html",
+          "covers": [
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "floors-vacuum",
       "revision": 1,
       "retired": false,
       "category": "floors",
@@ -660,8 +887,8 @@
         "living_room"
       ],
       "defaults": {
-        "title": "Passer l'aspirateur dans la pièce principale",
-        "description": null,
+        "title": "Passer l'aspirateur",
+        "description": "Activer une fois par zone ou par étage.",
         "recurrence": {
           "type": "interval",
           "days": 7
@@ -672,9 +899,9 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 4,
+        "min_days": 5,
         "max_days": 10,
-        "reason": "Which? conseille environ une fois par semaine pour les sols durs et deux fois pour la moquette ; un hôpital du NHS, au moins une fois par semaine en cas d'allergie aux acariens."
+        "reason": "Which? conseille environ une fois par semaine pour les sols durs et deux fois pour la moquette ; avec des animaux, la fréquence devient quasi quotidienne."
       },
       "recommendations": {
         "why": "Aspirer chaque semaine réduit la poussière et les allergènes au sol.",
@@ -708,7 +935,68 @@
       ]
     },
     {
-      "id": "laundry-hang-fold",
+      "id": "floors-mop",
+      "revision": 1,
+      "retired": false,
+      "category": "floors",
+      "room_kinds": [
+        "living_room"
+      ],
+      "defaults": {
+        "title": "Passer la serpillière",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 7
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 20,
+        "effort": "medium",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 5,
+        "max_days": 10,
+        "reason": "Which? conseille de laver les sols durs environ une fois par semaine."
+      },
+      "recommendations": {
+        "why": "Un lavage régulier élimine la saleté que l'aspirateur laisse et garde les sols durs propres.",
+        "steps": [
+          "Aspirer ou balayer d'abord",
+          "Préparer un seau d'eau tiède avec un peu de détergent",
+          "Passer la serpillière en commençant par le fond de la pièce",
+          "Essorer régulièrement et changer l'eau quand elle est sale",
+          "Laisser sécher avant de remarcher sur le sol"
+        ],
+        "materials": [
+          "Serpillière",
+          "Seau",
+          "Détergent pour sols"
+        ],
+        "precautions": [
+          "Porter des gants et aérer pendant et après l'utilisation de produits ménagers"
+        ]
+      },
+      "sources": [
+        {
+          "title": "13 things you should clean every week in your home (Which?)",
+          "url": "https://www.which.co.uk/news/article/things-you-should-clean-every-week-in-your-home-anLaT7Y2YyeY",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        },
+        {
+          "title": "Use household chemicals safely (Health Canada)",
+          "url": "https://www.canada.ca/en/health-canada/services/home-safety/household-chemical-safety.html",
+          "covers": [
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "laundry-hang",
       "revision": 1,
       "retired": false,
       "category": "laundry",
@@ -716,13 +1004,13 @@
         "laundry_room"
       ],
       "defaults": {
-        "title": "Étendre, rentrer et plier le linge",
-        "description": "Déclenché par la fin d'un cycle de lave-linge.",
+        "title": "Étendre le linge",
+        "description": "Déclenché par la fin d'un cycle de lave-linge (capteur).",
         "recurrence": {
           "type": "triggered"
         },
         "advance_notice_days": 0,
-        "estimated_minutes": 15,
+        "estimated_minutes": 10,
         "effort": "low",
         "concrete_risk": false
       },
@@ -732,8 +1020,7 @@
         "steps": [
           "Sortir le linge dès la fin du cycle",
           "Laisser la porte du lave-linge et le bac à produits ouverts 15 à 20 minutes",
-          "Étendre dehors si possible, sinon dans une pièce bien aérée",
-          "Rentrer le linge une fois sec, le plier et le ranger"
+          "Étendre dehors si possible, sinon dans une pièce bien aérée"
         ],
         "materials": [
           "Étendoir ou fil à linge",
@@ -769,6 +1056,46 @@
       ]
     },
     {
+      "id": "laundry-fold",
+      "revision": 1,
+      "retired": false,
+      "category": "laundry",
+      "room_kinds": [
+        "laundry_room"
+      ],
+      "defaults": {
+        "title": "Rentrer et plier le linge",
+        "description": "Déclenché quand le linge est sec.",
+        "recurrence": {
+          "type": "triggered"
+        },
+        "advance_notice_days": 0,
+        "estimated_minutes": 15,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "Rentrer le linge dès qu'il est sec évite qu'il prenne l'humidité et libère l'étendoir.",
+        "steps": [
+          "Rentrer le linge une fois sec",
+          "Le plier et le ranger",
+          "Ranger l'étendoir ou le fil à linge"
+        ],
+        "materials": [],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Pour un air intérieur plus sain, aération et ventilation (ARS Normandie, 2025)",
+          "url": "https://www.normandie.ars.sante.fr/system/files/2025-08/A5-aeration-ventilation.pdf",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
       "id": "laundry-washer-filter",
       "revision": 1,
       "retired": false,
@@ -781,7 +1108,7 @@
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 60
+          "days": 45
         },
         "advance_notice_days": 3,
         "estimated_minutes": 20,
@@ -790,7 +1117,7 @@
       },
       "frequency": {
         "min_days": 30,
-        "max_days": 90,
+        "max_days": 60,
         "reason": "Samsung conseille au moins 5 à 6 fois par an, LG une à deux fois par mois : plus souvent avec des poils d'animaux ou des peluches."
       },
       "recommendations": {
@@ -847,7 +1174,7 @@
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 60
+          "days": 75
         },
         "advance_notice_days": 3,
         "estimated_minutes": 20,
@@ -855,7 +1182,7 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 30,
+        "min_days": 60,
         "max_days": 90,
         "reason": "Bosch conseille un lavage d'entretien au moins tous les 3 mois ; Samsung, un nettoyage du tambour toutes les 40 lessives environ."
       },
@@ -967,7 +1294,7 @@
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 14
+          "days": 18
         },
         "advance_notice_days": 1,
         "estimated_minutes": 20,
@@ -975,9 +1302,9 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 7,
+        "min_days": 14,
         "max_days": 21,
-        "reason": "Which? conseille une fois par semaine, une page NHS au moins toutes les deux semaines ; jusqu'à trois semaines si personne n'est allergique aux acariens."
+        "reason": "Une page NHS conseille de changer les draps au moins toutes les deux semaines, et jusqu'à trois semaines si personne n'est allergique aux acariens."
       },
       "recommendations": {
         "why": "Des draps lavés régulièrement à haute température limitent les acariens.",
@@ -997,7 +1324,6 @@
           "title": "13 things you should clean every week in your home (Which?)",
           "url": "https://www.which.co.uk/news/article/things-you-should-clean-every-week-in-your-home-anLaT7Y2YyeY",
           "covers": [
-            "frequency",
             "steps"
           ]
         },
@@ -1019,7 +1345,113 @@
       ]
     },
     {
-      "id": "waste-take-out",
+      "id": "laundry-pillowcases",
+      "revision": 1,
+      "retired": false,
+      "category": "laundry",
+      "room_kinds": [
+        "bedroom"
+      ],
+      "defaults": {
+        "title": "Changer les taies d'oreillers",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 11
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 7,
+        "max_days": 14,
+        "reason": "Which? conseille de laver le linge de lit chaque semaine ; changer les taies, au plus toutes les deux semaines."
+      },
+      "recommendations": {
+        "why": "Les taies touchent le visage chaque nuit et accumulent sébum et acariens.",
+        "steps": [
+          "Retirer les taies",
+          "Les laver à 60 °C si le textile le permet",
+          "Aérer la chambre pendant le lavage",
+          "Remettre des taies propres"
+        ],
+        "materials": [
+          "Taies propres"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "13 things you should clean every week in your home (Which?)",
+          "url": "https://www.which.co.uk/news/article/things-you-should-clean-every-week-in-your-home-anLaT7Y2YyeY",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        },
+        {
+          "title": "How to reduce the level of dust mites in your home (Cambridge University Hospitals NHS)",
+          "url": "https://cuh.nhs.uk/patient-information/dust-mites-in-your-home",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "laundry-bath-towels",
+      "revision": 1,
+      "retired": false,
+      "category": "laundry",
+      "room_kinds": [
+        "bathroom"
+      ],
+      "defaults": {
+        "title": "Changer les serviettes de bain",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 11
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 7,
+        "max_days": 14,
+        "reason": "Pas de norme stricte : fréquence courante d'une à deux semaines, à ajuster selon que les serviettes sèchent bien entre deux usages.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Une serviette qui reste humide accumule bactéries et mauvaises odeurs.",
+        "steps": [
+          "Remplacer les serviettes usagées",
+          "Les laver à température adaptée (40 à 60 °C selon l'étiquette)",
+          "Les faire sécher complètement avant de les ranger",
+          "Mettre des serviettes propres"
+        ],
+        "materials": [
+          "Serviettes propres"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "13 things you should clean every week in your home (Which?)",
+          "url": "https://www.which.co.uk/news/article/things-you-should-clean-every-week-in-your-home-anLaT7Y2YyeY",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "waste-take-out-green",
       "revision": 1,
       "retired": false,
       "category": "waste",
@@ -1027,25 +1459,130 @@
         "kitchen"
       ],
       "defaults": {
-        "title": "Trier et sortir les poubelles",
-        "description": "La veille du jour de collecte.",
+        "title": "Sortir la poubelle verte (ordures ménagères)",
+        "description": "Le soir de la collecte, jour choisi à l'activation.",
         "recurrence": {
-          "type": "triggered"
+          "type": "weekly",
+          "time": "19:00",
+          "every_weeks": 1
         },
         "advance_notice_days": 0,
-        "estimated_minutes": 10,
+        "estimated_minutes": 5,
         "effort": "low",
         "concrete_risk": false
       },
       "frequency": null,
       "recommendations": {
-        "why": "Un tri correct permet le recyclage, et des bacs sortis à temps évitent qu'ils débordent.",
+        "why": "Sortir les ordures ménagères à temps évite qu'elles débordent et sentent mauvais.",
         "steps": [
-          "Vérifier sur le calendrier de la commune quel bac est collecté",
-          "Mettre tous les emballages et les papiers dans le bac de tri",
-          "Mettre les biodéchets dans le bac ou le composteur prévu par la commune",
-          "Apporter le verre au point d'apport volontaire",
-          "Sortir le bac la veille au soir et le rentrer après la collecte"
+          "Vérifier sur le calendrier de la commune le jour de collecte",
+          "Fermer le sac et le déposer dans la poubelle verte",
+          "Sortir la poubelle la veille au soir",
+          "La rentrer après la collecte"
+        ],
+        "materials": [],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Tri des déchets (ministère de la Transition écologique)",
+          "url": "https://www.ecologie.gouv.fr/politiques-publiques/tri-dechets",
+          "covers": [
+            "steps"
+          ]
+        },
+        {
+          "title": "Info-tri : les consignes de tri se clarifient (INC)",
+          "url": "https://www.inc-conso.fr/content/info-tri-les-consignes-de-tri-se-clarifient",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "waste-take-out-yellow",
+      "revision": 1,
+      "retired": false,
+      "category": "waste",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Sortir la poubelle jaune (recyclables)",
+        "description": "Le soir de la collecte, jour choisi à l'activation.",
+        "recurrence": {
+          "type": "weekly",
+          "time": "19:00",
+          "every_weeks": 1
+        },
+        "advance_notice_days": 0,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "Sortir les recyclables à temps permet leur recyclage et évite qu'ils s'accumulent.",
+        "steps": [
+          "Vérifier sur le calendrier de la commune le jour de collecte",
+          "Rassembler emballages et papiers dans le sac ou la poubelle jaune",
+          "Sortir la poubelle la veille au soir",
+          "La rentrer après la collecte"
+        ],
+        "materials": [],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Tri des déchets (ministère de la Transition écologique)",
+          "url": "https://www.ecologie.gouv.fr/politiques-publiques/tri-dechets",
+          "covers": [
+            "steps"
+          ]
+        },
+        {
+          "title": "Info-tri : les consignes de tri se clarifient (INC)",
+          "url": "https://www.inc-conso.fr/content/info-tri-les-consignes-de-tri-se-clarifient",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "waste-glass",
+      "revision": 1,
+      "retired": false,
+      "category": "waste",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Déposer le verre au conteneur",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 42
+        },
+        "advance_notice_days": 3,
+        "estimated_minutes": 15,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 28,
+        "max_days": 56,
+        "reason": "Pas de norme : la fréquence dépend de la consommation de verre et de l'éloignement du conteneur, à ajuster selon le foyer.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Déposer le verre au conteneur permet son recyclage et évite qu'il s'accumule à la maison.",
+        "steps": [
+          "Rassembler les bouteilles et bocaux en verre",
+          "Les rincer si nécessaire et retirer les couvercles",
+          "Les apporter au point d'apport volontaire",
+          "Les déposer dans le bon conteneur"
         ],
         "materials": [],
         "precautions": []
@@ -1080,7 +1617,7 @@
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 37
+          "days": 45
         },
         "advance_notice_days": 3,
         "estimated_minutes": 20,
@@ -1088,7 +1625,7 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 14,
+        "min_days": 30,
         "max_days": 60,
         "reason": "Which? conseille d'essuyer la poubelle dedans et dehors à chaque vidage hebdomadaire ; un vrai lavage peut être plus espacé, plus souvent l'été."
       },
@@ -1129,6 +1666,68 @@
         {
           "title": "Eaux et extraits de Javel, fiche toxicologique FT 157, caractéristiques (INRS)",
           "url": "https://www.inrs.fr/accueil/publications/bdd/fichetox/fiche.html?refINRS=FICHETOX_157&section=caracteristiques",
+          "covers": [
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "windows-clean",
+      "revision": 1,
+      "retired": false,
+      "category": "outdoor",
+      "room_kinds": [
+        "bedroom",
+        "living_room",
+        "kitchen",
+        "bathroom"
+      ],
+      "defaults": {
+        "title": "Laver les vitres",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 58
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": 60,
+        "effort": "medium",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 56,
+        "max_days": 60,
+        "reason": "Pas de norme stricte : une à deux fois par saison, à ajuster selon l'exposition et la pollution.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Des vitres propres laissent passer la lumière et évitent que la saleté s'incruste.",
+        "steps": [
+          "Dépoussiérer encadrements et appuis",
+          "Laver les vitres avec un produit adapté ou de l'eau additionnée de vinaigre blanc",
+          "Essuyer avec une raclette ou un chiffon microfibre",
+          "Nettoyer aussi les encadrements"
+        ],
+        "materials": [
+          "Produit à vitres ou vinaigre blanc",
+          "Chiffon microfibre ou raclette"
+        ],
+        "precautions": [
+          "Utiliser un escabeau ou une échelle vérifiés avant usage (montants, patins, barreaux), uniquement sur un sol stable et de niveau"
+        ]
+      },
+      "sources": [
+        {
+          "title": "13 things you should clean every week in your home (Which?)",
+          "url": "https://www.which.co.uk/news/article/things-you-should-clean-every-week-in-your-home-anLaT7Y2YyeY",
+          "covers": [
+            "steps"
+          ]
+        },
+        {
+          "title": "When and how to use ladders safely (Health and Safety Executive)",
+          "url": "https://www.hse.gov.uk/work-at-height/ladders/when-how-to-use-ladders-safely.htm",
           "covers": [
             "precautions"
           ]
@@ -1267,6 +1866,60 @@
       ]
     },
     {
+      "id": "equipment-hvac-service",
+      "revision": 1,
+      "retired": false,
+      "category": "equipment",
+      "room_kinds": [
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Faire entretenir la climatisation ou la pompe à chaleur",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 365
+        },
+        "advance_notice_days": 30,
+        "estimated_minutes": 60,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 365,
+        "max_days": 365,
+        "reason": "Obligatoire en France chaque année civile pour les pompes à chaleur et les appareils de chauffage avec ventilation."
+      },
+      "recommendations": {
+        "why": "L'entretien annuel est obligatoire et maintient le rendement de l'appareil.",
+        "steps": [
+          "Vérifier dans le bail qui s'en charge (le locataire, sauf clause contraire)",
+          "Prendre rendez-vous avec un professionnel qualifié, idéalement avant l'hiver",
+          "Récupérer l'attestation d'entretien, remise sous 15 jours",
+          "Conserver l'attestation au moins 2 ans"
+        ],
+        "materials": [],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Entretien annuel de la chaudière : quelles règles pour le locataire ? (Service-Public.fr)",
+          "url": "https://www.service-public.gouv.fr/particuliers/vosdroits/F20760",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        },
+        {
+          "title": "Code de l'environnement, art. R224-41-4 à R224-41-9 (Légifrance)",
+          "url": "https://www.legifrance.gouv.fr/codes/id/LEGISCTA000020726540",
+          "covers": [
+            "frequency"
+          ]
+        }
+      ]
+    },
+    {
       "id": "equipment-chimney-sweep",
       "revision": 1,
       "retired": false,
@@ -1307,8 +1960,8 @@
       },
       "sources": [
         {
-          "title": "Code de la santé publique, art. R1331-66 à R1331-78 : entretien des appareils à combustion et ramonage (Légifrance)",
-          "url": "https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000006072665/LEGISCTA000047869233/2023-10-01",
+          "title": "Code de l'environnement, art. R224-41-4 à R224-41-9 (Légifrance)",
+          "url": "https://www.legifrance.gouv.fr/codes/id/LEGISCTA000020726540",
           "covers": [
             "frequency",
             "steps"
@@ -1395,6 +2048,54 @@
       ]
     },
     {
+      "id": "equipment-rcd-test",
+      "revision": 1,
+      "retired": false,
+      "category": "equipment",
+      "room_kinds": [
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Tester le disjoncteur différentiel",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 270
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": true
+      },
+      "frequency": {
+        "min_days": 180,
+        "max_days": 360,
+        "reason": "Legrand recommande un test mensuel, mais le propriétaire juge 1 à 2 fois par an suffisant ; il n'existe pas de périodicité réglementaire.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Le différentiel coupe le courant en cas de fuite électrique : le test vérifie que son mécanisme fonctionne.",
+        "steps": [
+          "Éteindre les appareils sensibles (ordinateur, box internet)",
+          "Appuyer sur le bouton « T » de chaque interrupteur ou disjoncteur différentiel",
+          "Vérifier que la manette s'abaisse aussitôt",
+          "Relever la manette pour rétablir le courant",
+          "Si la manette ne s'abaisse pas, faire remplacer l'appareil"
+        ],
+        "materials": [],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Je teste le bon fonctionnement de mes interrupteurs différentiels (Legrand)",
+          "url": "https://www.legrand.fr/mon-projet/tutoriels/tester-un-interrupteur-differentiel",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
       "id": "equipment-vmc-vents",
       "revision": 1,
       "retired": false,
@@ -1467,7 +2168,7 @@
       ]
     },
     {
-      "id": "equipment-rcd-test",
+      "id": "equipment-vacuum-filter",
       "revision": 1,
       "retired": false,
       "category": "equipment",
@@ -1475,41 +2176,97 @@
         "whole_home"
       ],
       "defaults": {
-        "title": "Tester le disjoncteur différentiel",
+        "title": "Nettoyer le filtre de l'aspirateur",
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 60
+          "days": 28
         },
         "advance_notice_days": 3,
-        "estimated_minutes": 5,
+        "estimated_minutes": 15,
         "effort": "low",
-        "concrete_risk": true
+        "concrete_risk": false
       },
       "frequency": {
-        "min_days": 30,
-        "max_days": 90,
-        "reason": "Legrand préconise un test mensuel ; il n'existe pas de périodicité réglementaire."
+        "min_days": 28,
+        "max_days": 28,
+        "reason": "Dyson conseille de laver le filtre au moins une fois par mois pour conserver la puissance d'aspiration."
       },
       "recommendations": {
-        "why": "Le différentiel coupe le courant en cas de fuite électrique : le test vérifie que son mécanisme fonctionne.",
+        "why": "Un filtre encrassé réduit l'aspiration et relâche plus de poussière dans l'air.",
         "steps": [
-          "Éteindre les appareils sensibles (ordinateur, box internet)",
-          "Appuyer sur le bouton « T » de chaque interrupteur ou disjoncteur différentiel",
-          "Vérifier que la manette s'abaisse aussitôt",
-          "Relever la manette pour rétablir le courant",
-          "Si la manette ne s'abaisse pas, faire remplacer l'appareil"
+          "Éteindre et débrancher l'aspirateur",
+          "Retirer le filtre selon la notice",
+          "Le laver à l'eau claire froide, sans détergent",
+          "Le laisser sécher complètement (au moins 24 h) avant de le remettre",
+          "Le remplacer si la notice le prévoit après un certain nombre de lavages"
         ],
         "materials": [],
-        "precautions": []
+        "precautions": [
+          "Laisser sécher complètement le filtre avant de le remettre pour éviter moisissures et dommages"
+        ]
       },
       "sources": [
         {
-          "title": "Je teste le bon fonctionnement de mes interrupteurs différentiels (Legrand)",
-          "url": "https://www.legrand.fr/mon-projet/tutoriels/tester-un-interrupteur-differentiel",
+          "title": "Vacuum filter care (Dyson)",
+          "url": "https://www.dyson.com/support/vacuum-cleaners/cordless/filter-care",
           "covers": [
             "frequency",
-            "steps"
+            "steps",
+            "precautions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "equipment-ac-filter",
+      "revision": 1,
+      "retired": false,
+      "category": "equipment",
+      "room_kinds": [
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Nettoyer les filtres des climatisations",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 28
+        },
+        "advance_notice_days": 3,
+        "estimated_minutes": 15,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 28,
+        "max_days": 28,
+        "reason": "Le ministère de l'Énergie américain conseille de nettoyer ou remplacer régulièrement les filtres, environ chaque mois en période d'utilisation."
+      },
+      "recommendations": {
+        "why": "Un filtre propre améliore le rendement de la climatisation et la qualité de l'air.",
+        "steps": [
+          "Éteindre l'appareil et couper son alimentation",
+          "Ouvrir le panneau d'accès au filtre",
+          "Retirer le filtre et le dépoussiérer à l'aspirateur ou le rincer à l'eau selon la notice",
+          "Le laisser sécher puis le remettre en place",
+          "Remplacer le filtre s'il est usé ou déchiré"
+        ],
+        "materials": [
+          "Aspirateur"
+        ],
+        "precautions": [
+          "Couper l'alimentation électrique avant d'ouvrir l'appareil"
+        ]
+      },
+      "sources": [
+        {
+          "title": "Maintaining your air conditioner (U.S. Department of Energy)",
+          "url": "https://www.energy.gov/energysaver/maintaining-your-air-conditioner",
+          "covers": [
+            "frequency",
+            "steps",
+            "precautions"
           ]
         }
       ]
@@ -1637,74 +2394,6 @@
       ]
     },
     {
-      "id": "safety-smoke-alarm-install",
-      "revision": 1,
-      "retired": false,
-      "category": "safety",
-      "room_kinds": [
-        "whole_home"
-      ],
-      "defaults": {
-        "title": "Vérifier l'installation des détecteurs de fumée",
-        "description": null,
-        "recurrence": {
-          "type": "once"
-        },
-        "advance_notice_days": 0,
-        "estimated_minutes": 30,
-        "effort": "low",
-        "concrete_risk": true
-      },
-      "frequency": null,
-      "recommendations": {
-        "why": "Chaque logement en France doit avoir au moins un détecteur de fumée, qui alerte en cas d'incendie.",
-        "steps": [
-          "Vérifier qu'au moins un détecteur est installé, de préférence dans le couloir ou le palier qui dessert les chambres",
-          "En prévoir un par étage dans un logement à plusieurs niveaux",
-          "Vérifier le marquage CE et la référence à la norme NF EN 14604",
-          "Le fixer solidement au plafond",
-          "Noter la date d'installation pour le remplacer au bout de 10 ans"
-        ],
-        "materials": [
-          "Détecteur de fumée conforme",
-          "Escabeau"
-        ],
-        "precautions": [
-          "Utiliser un escabeau ou une échelle vérifiés avant usage (montants, patins, barreaux), uniquement sur un sol stable et de niveau"
-        ]
-      },
-      "sources": [
-        {
-          "title": "Détecteur de fumée : sécurité incendie dans le logement (Service-Public.fr)",
-          "url": "https://www.service-public.gouv.fr/particuliers/vosdroits/F19950",
-          "covers": [
-            "steps"
-          ]
-        },
-        {
-          "title": "Smoke Alarms (U.S. Fire Administration)",
-          "url": "https://www.usfa.fema.gov/prevention/home-fires/prepare-for-fire/smoke-alarms/",
-          "covers": [
-            "steps"
-          ]
-        },
-        {
-          "title": "When and how to use ladders safely (Health and Safety Executive)",
-          "url": "https://www.hse.gov.uk/work-at-height/ladders/when-how-to-use-ladders-safely.htm",
-          "covers": [
-            "precautions"
-          ]
-        },
-        {
-          "title": "How to check a ladder is safe before use (Health and Safety Executive)",
-          "url": "https://www.hse.gov.uk/work-at-height/ladders/how-to-check-ladder-is-safe-before-use.htm",
-          "covers": [
-            "precautions"
-          ]
-        }
-      ]
-    },
-    {
       "id": "safety-extinguisher-check",
       "revision": 1,
       "retired": false,
@@ -1717,7 +2406,7 @@
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 60
+          "days": 45
         },
         "advance_notice_days": 3,
         "estimated_minutes": 5,
@@ -1726,7 +2415,7 @@
       },
       "frequency": {
         "min_days": 30,
-        "max_days": 90,
+        "max_days": 60,
         "reason": "Pas d'obligation de contrôle pour un logement : l'USFA indique que certains extincteurs doivent être secoués chaque mois ; suivre la notice."
       },
       "recommendations": {
@@ -1747,6 +2436,105 @@
           "url": "https://www.usfa.fema.gov/prevention/home-fires/prepare-for-fire/fire-extinguishers/",
           "covers": [
             "frequency",
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pets-water-bowl",
+      "revision": 1,
+      "retired": false,
+      "category": "pets",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Nettoyer la gamelle d'eau",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 7
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 7,
+        "max_days": 7,
+        "reason": "La FDA conseille de laver la gamelle d'eau chaque jour ; le propriétaire le fait chaque semaine, à ajuster selon le foyer et l'animal.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "La gamelle d'eau accumule un biofilm et des bactéries ; un nettoyage régulier évite qu'elles se développent.",
+        "steps": [
+          "Vider l'eau restante",
+          "Laver la gamelle à l'eau chaude savonneuse",
+          "Frotter l'intérieur et l'extérieur avec une brosse dédiée",
+          "Rincer, sécher, puis la remplir d'eau fraîche"
+        ],
+        "materials": [
+          "Brosse dédiée",
+          "Liquide vaisselle"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Proper Storage of Pet Food & Treats (U.S. Food and Drug Administration)",
+          "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/proper-storage-pet-food-treats",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pets-water-filter",
+      "revision": 1,
+      "retired": false,
+      "category": "pets",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Changer le filtre de la fontaine à eau",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 28
+        },
+        "advance_notice_days": 3,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 28,
+        "max_days": 28,
+        "reason": "Les fabricants conseillent de changer le filtre toutes les 2 à 4 semaines ; suivre la notice et l'usage.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Un filtre saturé ne filtre plus l'eau de la fontaine et peut la rendre trouble.",
+        "steps": [
+          "Éteindre et débrancher la fontaine",
+          "Retirer le filtre usagé",
+          "Rincer la fontaine avant d'insérer le filtre neuf",
+          "Remettre de l'eau fraîche et rebrancher"
+        ],
+        "materials": [
+          "Filtre de rechange"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Proper Storage of Pet Food & Treats (U.S. Food and Drug Administration)",
+          "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/proper-storage-pet-food-treats",
+          "covers": [
             "steps"
           ]
         }
