@@ -12,7 +12,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 
 ## Entrées
 
-- **S2** : toute entrée externe (commande WebSocket, action HA, configuration de carte, fichier du catalogue, `.storage` relu) est validée au point d'entrée : type, taille, format, valeurs permises. Pour ce projet : les schémas voluptuous de `__init__.py` fixent les clés, `model.py` valide les valeurs (Source : `__init__.py:42-43`), `catalog.py` valide le catalogue strictement (Source : README « Schema »), la carte rejette une config invalide (Source : README « Lovelace card »). Les tâches relues de `.storage` ne sont aujourd'hui validées qu'au niveau du conteneur (`store.py:47-53`, AUD-13).
+- **S2** : toute entrée externe (commande WebSocket, action HA, configuration de carte, fichier du catalogue, `.storage` relu) est validée au point d'entrée : type, taille, format, valeurs permises. Pour ce projet : les schémas voluptuous de `__init__.py` fixent les clés, `model.py` valide les valeurs (Source : `__init__.py:42-43`), `catalog.py` valide le catalogue strictement (Source : README « Schema »), la carte rejette une config invalide (Source : README « Lovelace card »). Les tâches relues de `.storage` sont validées au conteneur (`store.py:47-53`) puis une par une par `model.validate_stored_task` (récurrence de chaque type, ancre `weekly`), qui lève `ValueError` sur corruption (AUD-13).
 
 ## Injections
 
@@ -57,9 +57,13 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
   - intervalle `recurrence.days` et `recurrence_days` d'activation : entier de 1 à 3650 jours ;
   - `advance_notice_days` : entier de 0 à 365 ;
   - `due_at` et `last_done_at` : année de 2000 à 2100, après conversion en UTC ;
+  - `weekly.weekdays` : liste de 1 à 7 entiers distincts de 0 à 6 (0 = lundi … 6 = dimanche) ;
+  - `weekly.every_weeks` : entier de 1 à 4 ;
+  - `weekly.time` : `HH:MM` sur 24 heures ;
+  - `weekly.anchor` : date ISO dont l'année est de 2000 à 2100 ;
   - `title` : 1 à 200 caractères après `strip()` ;
   - `description` : au plus 4000 caractères après `strip()`, ou null.
-  (Décision du 2026-12-01.)
+  (Décision du 2026-12-01, complétée le 2026-12-02 pour `weekly`.)
 - **S18** : l'historique **stocké** d'une tâche est plafonné (décision du 2026-12-01). Valeur proposée par l'audit : **N = 100** entrées. À chaque ajout (complétion ou date déclarée), les entrées les plus anciennes par `completed_at` sont supprimées au-delà de N, déclarées comprises. L'entrée la plus récente reste, donc `last_completed_at` ne change pas ; cette valeur peut être une date déclarée (`model.py:370-375`, `model.py:510`). Ce plafond est par tâche ; le nombre total de tâches relève de S29. Choix de N : 100 entrées couvrent environ 3 mois pour une tâche quotidienne, 2 ans pour une tâche hebdomadaire et 8 ans pour une tâche mensuelle, pour environ 13 Ko par tâche dans `.storage` et dans chaque réponse `list`. (Décision du 2026-12-01 pour le principe du plafond ; la valeur N reste une proposition.)
 - **S29** : le nombre de tâches stockées est borné à 1000, pour que `list` et la réécriture complète de `.storage` restent rapides. (Décision du 2026-12-01.)
 - **S19** : les données stockées et le catalogue sont traités comme non fiables à l'affichage (voir S20), même s'ils viennent d'un administrateur.

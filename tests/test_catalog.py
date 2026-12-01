@@ -53,7 +53,7 @@ class FixtureCatalogTest(unittest.TestCase):
         fr_ids = [t["id"] for t in self.catalog.templates["fr"]]
         en_ids = [t["id"] for t in self.catalog.templates["en"]]
         self.assertEqual(fr_ids, en_ids)
-        self.assertEqual(len(fr_ids), 7)
+        self.assertEqual(len(fr_ids), 8)
         self.assertFalse(self.catalog.is_empty)
 
     def test_resolves_language_and_retired_templates(self) -> None:
@@ -90,7 +90,7 @@ class DocumentValidationTest(unittest.TestCase):
     def test_fixtures_are_valid(self) -> None:
         for language in catalog.LANGUAGES:
             with self.subTest(language=language):
-                self.assertEqual(len(catalog.validate_document(fixture(language), language)), 7)
+                self.assertEqual(len(catalog.validate_document(fixture(language), language)), 8)
 
     def test_document_level_violations(self) -> None:
         cases = {

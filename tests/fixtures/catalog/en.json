@@ -336,6 +336,48 @@
           ]
         }
       ]
+    },
+    {
+      "id": "green-bin",
+      "revision": 1,
+      "retired": false,
+      "category": "waste",
+      "room_kinds": [
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Take out the green bin",
+        "description": null,
+        "recurrence": {
+          "type": "weekly"
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "The collection happens on a fixed weekday.",
+        "steps": [
+          "Gather the bin bags.",
+          "Take the bin to the curb.",
+          "Bring the bin back after collection."
+        ],
+        "materials": [
+          "Bin"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Test source",
+          "url": "https://example.org/green-bin",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
     }
   ]
 }

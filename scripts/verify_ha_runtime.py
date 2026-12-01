@@ -7,7 +7,7 @@ Usage:
 
 The workflow starts an isolated container with this repository copied to
 /config/custom_components. ``--seed-v1-store`` first writes a non-empty
-version 1 task store so the run proves the v1 -> v3 Store migration. It also
+version 1 task store so the run proves the v1 -> v4 Store migration. It also
 writes two throwaway automations that call the ``household_maintenance``
 actions when a CI event fires, so the run proves the user-less automation
 path of the actions, and copies the small test task catalog of
@@ -32,7 +32,7 @@ and the non-admin member (languages, retired flag, no ``sources``, the
 invalid item creates nothing, that non-admin users cannot activate, the
 ``last_done_at`` change of ``update``, and that catalog-linked tasks survive a
 restart. Finally it writes a version 2 store into the running container,
-restarts it and checks the v2 -> v3 migration.
+restarts it and checks the v2 -> v4 migration.
 
 It deliberately prints no bearer token. All credentials are throwaway CI
 values.
@@ -61,7 +61,7 @@ CONFIG_DIR = Path(os.environ.get("HA_CONFIG", ".ha-config"))
 CONTAINER = os.environ.get("HA_CONTAINER", "household-maintenance-ci")
 STORE_FILE = CONFIG_DIR / ".storage" / "household_maintenance.tasks"
 DOMAIN = "household_maintenance"
-STORAGE_VERSION = 3
+STORAGE_VERSION = 4
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_CATALOG = REPO_ROOT / "tests" / "fixtures" / "catalog"
 CI_CATALOG_DIR = CONFIG_DIR / "custom_components" / DOMAIN / "catalog"
@@ -73,6 +73,7 @@ TEST_CATALOG_IDS = [
     "light-bulb-dusting",
     "pet-water-bowl",
     "air-purifier-filter",
+    "green-bin",
 ]
 EVENT_UPDATED = f"{DOMAIN}_updated"
 SENSOR_ENTITY = f"sensor.{DOMAIN}_due"
@@ -145,7 +146,7 @@ V1_STORE = {
 
 
 # A non-empty store as written by the version 2 integration (1.0.x), loaded
-# last to prove the v2 -> v3 migration.
+# to prove the v2 -> v4 migration.
 V2_STORE = {
     "version": 2,
     "minor_version": 1,
@@ -165,6 +166,37 @@ V2_STORE = {
                 "assignees": [],
                 "concrete_risk": True,
                 "history": [{"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 55, "user_id": None}],
+                "done_at": None,
+                "created_at": "2029-01-01T00:00:00+00:00",
+                "updated_at": "2029-09-01T09:00:00+00:00",
+            }
+        ]
+    },
+}
+
+# A non-empty store as written by the version 3 integration (with catalog
+# links and declared history), loaded last to prove the v3 -> v4 no-op migration.
+V3_STORE = {
+    "version": 3,
+    "minor_version": 1,
+    "key": f"{DOMAIN}.tasks",
+    "data": {
+        "tasks": [
+            {
+                "id": "v3-gutters",
+                "title": "Check the gutters",
+                "description": None,
+                "area_id": None,
+                "recurrence": {"type": "interval", "days": 30},
+                "due_at": "2030-09-01T09:00:00+00:00",
+                "advance_notice_days": 7,
+                "estimated_minutes": 20,
+                "effort": "medium",
+                "assignees": [],
+                "concrete_risk": False,
+                "template_id": None,
+                "template_revision_seen": None,
+                "history": [{"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 20, "user_id": None, "declared": True}],
                 "done_at": None,
                 "created_at": "2029-01-01T00:00:00+00:00",
                 "updated_at": "2029-09-01T09:00:00+00:00",
@@ -571,8 +603,19 @@ def exercise_admin_contract(admin: HomeAssistantWebSocket, member_id: str, area_
     once = admin.call({"type": f"{DOMAIN}/create", "title": "Fix wardrobe hinge", "recurrence": {"type": "once"}})
     if once.get("status") != "unscheduled":
         fail(f"New one-off task without due date is not unscheduled: {once}")
-    print("Administrator create/update/trigger and v2 validation succeeded.")
-    return {"interval": interval["id"], "triggered": triggered["id"], "once": once["id"]}
+
+    admin.expect_error({"type": f"{DOMAIN}/create", "title": "Invalid", "recurrence": {"type": "weekly", "weekdays": []}}, "invalid_task")
+    admin.expect_error({"type": f"{DOMAIN}/create", "title": "Invalid", "recurrence": {"type": "weekly", "weekdays": [0], "every_weeks": 5}}, "invalid_task")
+    admin.expect_error({"type": f"{DOMAIN}/create", "title": "Invalid", "recurrence": {"type": "weekly", "weekdays": [0], "time": "25:00"}}, "invalid_task")
+    weekly = admin.call(
+        {"type": f"{DOMAIN}/create", "title": "Take out the green bin", "recurrence": {"type": "weekly", "weekdays": [0, 3], "time": "18:00"}}
+    )
+    if weekly.get("recurrence") != {"type": "weekly", "weekdays": [0, 3], "every_weeks": 1, "time": "18:00"}:
+        fail(f"Weekly create did not keep the recurrence: {weekly}")
+    if not weekly.get("due_at") or not isinstance(weekly.get("anchor"), str):
+        fail(f"Weekly create did not compute a due date and an anchor: {weekly}")
+    print("Administrator create/update/trigger, weekly create and v2 validation succeeded.")
+    return {"interval": interval["id"], "triggered": triggered["id"], "once": once["id"], "weekly": weekly["id"]}
 
 
 def exercise_member_permissions(member_token: str, member_id: str, ids: dict[str, str]) -> None:
@@ -595,6 +638,14 @@ def exercise_member_permissions(member_token: str, member_id: str, ids: dict[str
         triggered = member.call({"type": f"{DOMAIN}/complete", "task_id": ids["triggered"]})
         if triggered.get("status") != "dormant" or triggered.get("history", [{}])[-1].get("actual_minutes") is not None:
             fail(f"Triggered completion did not return the task to dormant: {triggered}")
+
+        weekly_before = by_id(list_tasks(member), ids["weekly"])
+        weekly = member.call({"type": f"{DOMAIN}/complete", "task_id": ids["weekly"]})
+        if parse_time(weekly.get("due_at")) <= parse_time(weekly_before.get("due_at")):
+            fail(f"Weekly completion did not advance the due date: {weekly_before} -> {weekly}")
+        if weekly.get("recurrence") != {"type": "weekly", "weekdays": [0, 3], "every_weeks": 1, "time": "18:00"}:
+            fail(f"Weekly completion changed the recurrence: {weekly}")
+
         once = member.call({"type": f"{DOMAIN}/complete", "task_id": ids["once"]})
         if once.get("status") != "done":
             fail(f"One-off completion did not mark the task done: {once}")
@@ -837,6 +888,7 @@ def exercise_catalog(admin: HomeAssistantWebSocket, member_token: str, area_id: 
     valid = {"template_id": "kitchen-hood-filter"}
     for items, code in (
         ([valid, {"template_id": "light-bulb-dusting"}], "invalid_task"),
+        ([valid, {"template_id": "green-bin"}], "invalid_task"),
         ([valid, {"template_id": "no-such-template"}], "invalid_task"),
         ([valid, {"template_id": "kitchen-hood-filter", "last_done_at": future}], "invalid_task"),
         ([valid, {"template_id": "kitchen-hood-filter", "area_id": "no-such-area"}], "invalid_task"),
@@ -904,6 +956,16 @@ def exercise_catalog(admin: HomeAssistantWebSocket, member_token: str, area_id: 
         fail(f"Activation fired more than one update event: {admin.events}")
     print("Grouped activation created five linked tasks with the default due dates and a single update event.")
 
+    green = admin.call(
+        {"type": f"{DOMAIN}/activate", "items": [{"template_id": "green-bin", "recurrence": {"weekdays": [1], "time": "07:30"}}]}
+    )
+    green_task = green["tasks"][0]
+    if green_task.get("recurrence") != {"type": "weekly", "weekdays": [1], "every_weeks": 1, "time": "07:30"}:
+        fail(f"Weekly activation did not merge the template recurrence with the item: {green_task}")
+    if not green_task.get("due_at") or not isinstance(green_task.get("anchor"), str):
+        fail(f"Weekly activation did not compute a due date and an anchor: {green_task}")
+    print("Weekly template activation requires weekdays and computes the next occurrence.")
+
     active = {
         template["id"]: template["active"]
         for template in admin.call({"type": f"{DOMAIN}/catalog", "language": "en"})["templates"]
@@ -940,7 +1002,7 @@ def write_store_in_container(payload: dict[str, Any]) -> None:
 
 
 def assert_v2_migration(token: str) -> None:
-    """Load a version 2 store after a restart and check the v2 -> v3 migration."""
+    """Load a version 2 store after a restart and check the v2 -> v4 migration."""
     write_store_in_container(V2_STORE)
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
     wait_for_home_assistant()
@@ -965,10 +1027,38 @@ def assert_v2_migration(token: str) -> None:
         if stored.get("data", {}).get("tasks", [{}])[0].get("history", [{}])[0].get("declared") is not False:
             fail(f"Stored v3 history lacks declared: {stored}")
         if len(ws.call({"type": f"{DOMAIN}/catalog"}).get("templates", [])) != len(TEST_CATALOG_IDS):
-            fail("Catalog is not loaded after the v2 -> v3 restart")
+            fail("Catalog is not loaded after the v2 -> v4 restart")
     finally:
         ws.close()
     print(f"Version 2 store was migrated to version {STORAGE_VERSION} on load.")
+
+
+def assert_v3_migration(token: str) -> None:
+    """Load a version 3 store after a restart and check the v3 -> v4 no-op migration."""
+    write_store_in_container(V3_STORE)
+    subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
+    wait_for_home_assistant()
+    ws = HomeAssistantWebSocket(token)
+    try:
+        wait_for_integration(ws)
+        tasks = list_tasks(ws)
+        if [task.get("id") for task in tasks] != ["v3-gutters"]:
+            fail(f"The seeded version 3 store was not loaded: {tasks}")
+        gutters = tasks[0]
+        if gutters.get("recurrence") != {"type": "interval", "days": 30} or gutters.get("anchor") is not None:
+            fail(f"v3 task fields changed during the v3 -> v4 migration: {gutters}")
+        if gutters.get("history") != [
+            {"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 20, "user_id": None, "declared": True}
+        ]:
+            fail(f"v3 declared history changed during the v3 -> v4 migration: {gutters}")
+        stored = read_store_file()
+        if stored.get("version") != STORAGE_VERSION:
+            fail(f"Store file was not rewritten as version {STORAGE_VERSION}: version={stored.get('version')}")
+        if "anchor" in stored.get("data", {}).get("tasks", [{}])[0]:
+            fail(f"v3 -> v4 migration must not add an anchor to a non-weekly task: {stored}")
+    finally:
+        ws.close()
+    print(f"Version 3 store was migrated to version {STORAGE_VERSION} on load.")
 
 
 def exercise_runtime(token: str) -> None:
@@ -1010,6 +1100,11 @@ def exercise_runtime(token: str) -> None:
             fail(f"Completion history did not survive restart: {interval}")
         if interval.get("title") != "Replace smoke detector battery" or interval.get("assignees") != [member_id]:
             fail(f"Task fields did not survive restart: {interval}")
+        weekly = by_id(tasks, ids["weekly"])
+        if weekly.get("recurrence") != {"type": "weekly", "weekdays": [0, 3], "every_weeks": 1, "time": "18:00"}:
+            fail(f"Weekly recurrence did not survive restart: {weekly}")
+        if not isinstance(weekly.get("anchor"), str) or not weekly.get("due_at"):
+            fail(f"Weekly anchor and due date did not survive restart: {weekly}")
         smoke = by_id(tasks, "v1-smoke-detector")
         if len(smoke.get("history", [])) != 1:
             fail(f"Migrated history did not survive restart: {smoke}")
@@ -1039,6 +1134,7 @@ def exercise_runtime(token: str) -> None:
     print("Tasks, history and catalog links survived restart; delete operation also succeeded.")
 
     assert_v2_migration(token)
+    assert_v3_migration(token)
 
 
 def main(argv: list[str]) -> int:

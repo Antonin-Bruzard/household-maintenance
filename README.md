@@ -76,7 +76,7 @@ The card is a summary only: creating, editing, deleting and sorting tasks happen
 
 ## Data model
 
-Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 3). A task contains:
+Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 4). A task contains:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -84,8 +84,9 @@ Tasks are stored locally with `homeassistant.helpers.storage.Store` under the ke
 | `title` | string | Required, trimmed. |
 | `description` | string or null | Optional free text. |
 | `area_id` | string or null | Id of a Home Assistant area (area registry). Null means no area. Unknown ids are rejected. |
-| `recurrence` | object | `{"type": "interval", "days": N}` (N ≥ 1), `{"type": "once"}` or `{"type": "triggered"}`. Required on create. |
-| `due_at` | ISO 8601 string with timezone, or null | Stored in UTC. Required for `interval`; optional for `once`; set only by triggering for `triggered`. |
+| `recurrence` | object | `{"type": "interval", "days": N}` (N ≥ 1), `{"type": "weekly", "weekdays": [...], "every_weeks": N, "time": "HH:MM"}`, `{"type": "once"}` or `{"type": "triggered"}`. Required on create. |
+| `due_at` | ISO 8601 string with timezone, or null | Stored in UTC. Required for `interval`; computed as the next occurrence for `weekly` when absent; optional for `once`; set only by triggering for `triggered`. |
+| `anchor` | ISO date (`YYYY-MM-DD`) or null | For `weekly` only: the Monday of the reference week, set automatically at creation or activation so `every_weeks > 1` stays stable. Null for every other type. |
 | `advance_notice_days` | integer ≥ 0 | Default 7. Width of the "upcoming" window. |
 | `estimated_minutes` | integer 1–600 or null | Expected duration. Tasks of 10 minutes or less are surfaced earlier. |
 | `effort` | `low`, `medium`, `high` | Default `medium`. |
@@ -113,6 +114,7 @@ Declared entries count as the last time a task was done (`last_completed_at`), b
 ### Recurrence types
 
 - **interval** — completing the task sets `due_at` to the completion time plus `days`.
+- **weekly** — the task is due on fixed weekdays, on a calendar schedule that does not depend on when it was completed (for example every Monday at 18:00, or every other Tuesday at 07:30). The recurrence is `{"type": "weekly", "weekdays": [0..6], "every_weeks": 1..4, "time": "HH:MM"}` with `0` = Monday … `6` = Sunday, the week starting on Monday. `every_weeks` defaults to `1` and `time` to `"08:00"`; everything is interpreted in the Home Assistant time zone, including at daylight-saving transitions. The task stores an `anchor` (the Monday of the reference week) so `every_weeks > 1` stays aligned to the calendar. At creation without a `due_at`, the due date is the next occurrence from now (inclusive when it falls later today); completing the task sets `due_at` to the first occurrence strictly after the current due date, or after now when several occurrences were missed, so doing the task early (on Sunday for a Monday) counts for that Monday.
 - **once** — completing the task marks it `done`. It keeps its history but is no longer listed by default.
 - **triggered** — the task has no due date (`dormant`) until something triggers it, which sets `due_at` to now. Triggering a task that is already pending keeps its original due date. Completing it returns it to `dormant`. A task is triggered by the `household_maintenance.trigger` action (from an automation, see [Automations](#automations)) or the `household_maintenance/trigger` WebSocket command.
 
@@ -135,7 +137,7 @@ Statuses compare calendar days in the Home Assistant time zone.
 `sort: "computed"` (the default) orders tasks as follows:
 
 1. Tasks with `concrete_risk` that are `overdue` or `due_today`.
-2. Other `overdue` tasks, most late first *relative to their frequency*: days late ÷ `days` for `interval` tasks, days late ÷ 7 otherwise.
+2. Other `overdue` tasks, most late first *relative to their frequency*: days late ÷ `days` for `interval` tasks, days late ÷ `7 × every_weeks ÷ len(weekdays)` for `weekly` tasks, days late ÷ 7 otherwise.
 3. `due_today` tasks.
 4. Short `upcoming` tasks (`estimated_minutes` ≤ 10).
 5. Everything else by `due_at` ascending, tasks without a due date last.
@@ -145,7 +147,7 @@ Ties are broken by title (case-insensitive). `sort: "due"` orders by `due_at` on
 
 ### Migration from older storage versions
 
-Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 3. A version 1 store goes through both steps.
+Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 4. A version 1 store goes through all three steps.
 
 From version 1 to version 2:
 
@@ -159,6 +161,10 @@ From version 2 to version 3:
 - every task gets `template_id: null` and `template_revision_seen: null`;
 - every history entry gets `declared: false`;
 - nothing else changes.
+
+From version 3 to version 4:
+
+- nothing changes: the `weekly` recurrence and its `anchor` field are new but optional, so the migration is a no-op that only validates the store.
 
 ## Permissions
 
@@ -256,13 +262,13 @@ Validation is strict: every key shown is required, and any other key is rejected
 | `room_kinds` | List, possibly empty, without duplicates, of `kitchen`, `bathroom`, `toilet`, `bedroom`, `living_room`, `entrance`, `laundry_room`, `garage`, `garden`, `whole_home`. |
 | `defaults.title` | Non-empty text. |
 | `defaults.description` | Non-empty text or null. |
-| `defaults.recurrence` | `{"type": "interval", "days": N}` (N ≥ 1), `{"type": "once"}` or `{"type": "triggered"}`. |
+| `defaults.recurrence` | `{"type": "interval", "days": N}` (N ≥ 1), `{"type": "weekly"}` (optionally with `every_weeks` 1–4 and `time` `"HH:MM"`, but no `weekdays`, which depend on the household), `{"type": "once"}` or `{"type": "triggered"}`. |
 | `defaults.advance_notice_days` | Integer ≥ 0. |
 | `defaults.estimated_minutes` | Integer 1–600 or null. |
 | `defaults.effort` | `low`, `medium` or `high`. |
 | `defaults.concrete_risk` | Boolean. |
 | `defaults` (forbidden keys) | `area_id`, `assignees` and `due_at` belong to a household and are rejected. |
-| `frequency` | Required for `interval`: `min_days` and `max_days` (integers ≥ 1, `min_days ≤ max_days ≤ 2 × min_days`) and a non-empty `reason`; `defaults.recurrence.days` must be the midpoint `(min_days + max_days) / 2` rounded to an integer (when the midpoint ends in .5, either neighbouring integer is accepted). An optional `basis` takes `source` (the default) or `usage`; with `source` at least one source must cover `frequency`, with `usage` no frequency source is required because the range reflects common usage rather than a reliable standard. `null` for `once` and `triggered`. |
+| `frequency` | Required for `interval`: `min_days` and `max_days` (integers ≥ 1, `min_days ≤ max_days ≤ 2 × min_days`) and a non-empty `reason`; `defaults.recurrence.days` must be the midpoint `(min_days + max_days) / 2` rounded to an integer (when the midpoint ends in .5, either neighbouring integer is accepted). An optional `basis` takes `source` (the default) or `usage`; with `source` at least one source must cover `frequency`, with `usage` no frequency source is required because the range reflects common usage rather than a reliable standard. `null` for `weekly`, `once` and `triggered`. |
 | `recommendations` | `why`: one sentence on one line; `steps`: 3 to 6 non-empty texts; `materials` and `precautions`: lists of non-empty texts, possibly empty. |
 | `sources` | At least one `{"title", "url", "covers"}`; `url` starts with `https://`; `covers` lists what the source supports among `frequency`, `steps` and `precautions`. When `frequency` is set with `basis` `source`, a source must cover `frequency`; when `precautions` is not empty, a source must cover `precautions`. |
 
@@ -295,6 +301,7 @@ Clients choose a language with the `language` parameter: a value starting with `
 | `due_at` | Optional first due date (ISO 8601 with timezone). |
 | `last_done_at` | Optional "last time done" date, not in the future. Recorded as a [declared completion](#declared-completions). |
 | `recurrence_days` | Optional interval in days, `interval` templates only. |
+| `recurrence` | Optional, `weekly` templates only. Completes the template recurrence with `weekdays` (required), `every_weeks` and `time`. Without `weekdays` the item is refused (`invalid_task`) and the whole batch fails. |
 | `title` | Optional title; default: the template title in the selected language. |
 | `estimated_minutes` | Optional, 1–600 or null; default: the template value. |
 | `assignees` | Optional Home Assistant user ids. |
@@ -308,8 +315,9 @@ Default `due_at` when the item gives none:
 1. `interval` with `last_done_at`: `last_done_at` plus the interval days. It may be in the past, which makes the task overdue.
 2. `interval` from a `concrete_risk` template without `last_done_at`: now.
 3. Any other `interval`: now plus the interval days.
-4. `once`: no due date (`unscheduled`).
-5. `triggered`: no due date (`dormant`); a `due_at` is refused.
+4. `weekly`: the next occurrence from now (the `last_done_at`, when given, only adds a declared history entry; the due date still follows the calendar).
+5. `once`: no due date (`unscheduled`).
+6. `triggered`: no due date (`dormant`); a `due_at` is refused.
 
 ### Frequency proposals
 
@@ -403,11 +411,11 @@ bash verify.sh
 
 `verify.sh` runs the unit tests, checks repository structure and Python/JavaScript syntax, and runs the legacy prototype regression tests. The unit tests need no Home Assistant:
 
-- `tests/test_model_v2.py`, `tests/test_model_catalog.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals and the v1 → v2 → v3 migrations;
+- `tests/test_model_v2.py`, `tests/test_model_catalog.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals and the v1 → v2 → v3 → v4 migrations;
 - `tests/test_catalog.py` tests the catalog loader in `catalog.py` against the fixtures in `tests/fixtures/catalog/`: every schema rule, fr/en consistency, `ids.lock`, language choice, and the empty catalog when the files are absent or invalid;
 - `tests/test_catalog_files.py` validates the shipped `catalog/*.json` files when they exist and checks that every id of `ids.lock` is present in both languages.
 
-`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration, then uses `scripts/verify_ha_runtime.py` to check the v1 → v3 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, and finally the v2 → v3 migration of a seeded version 2 store.
+`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration, then uses `scripts/verify_ha_runtime.py` to check the v1 → v4 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, and finally the v2 → v4 migration of a seeded version 2 store.
 
 For a disposable Home Assistant development instance, copy the repository's `custom_components/household_maintenance` directory into that instance's `config/custom_components/`, start Home Assistant, add the integration through Settings, create a task in the panel, restart the disposable instance, and confirm the task remains. Do not test against a production Home Assistant instance.
 

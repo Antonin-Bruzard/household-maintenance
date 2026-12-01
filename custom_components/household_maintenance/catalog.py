@@ -51,6 +51,7 @@ EFFORTS = ("low", "medium", "high")
 COVERS = ("frequency", "steps", "precautions")
 STEPS_RANGE = (3, 6)
 ESTIMATED_MINUTES_RANGE = (1, 600)
+_TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 _DOCUMENT_KEYS = {"schema_version", "language", "templates"}
 _TEMPLATE_KEYS = {
@@ -162,10 +163,18 @@ def _validate_recurrence(value: Any, where: str) -> dict[str, Any]:
         _check_keys(value, {"type", "days"}, where)
         if not _is_int(value["days"]) or value["days"] < 1:
             raise CatalogError(f"{where}.days must be an integer >= 1")
+    elif kind == "weekly":
+        # A weekly template carries no weekdays (they depend on the household);
+        # it may still provide every_weeks and time as defaults.
+        _check_keys(value, {"type"}, where, optional={"every_weeks", "time"})
+        if "every_weeks" in value and (not _is_int(value["every_weeks"]) or not 1 <= value["every_weeks"] <= 4):
+            raise CatalogError(f"{where}.every_weeks must be an integer between 1 and 4")
+        if "time" in value and (not isinstance(value["time"], str) or not _TIME_PATTERN.fullmatch(value["time"])):
+            raise CatalogError(f"{where}.time must be HH:MM on 24 hours")
     elif kind in ("once", "triggered"):
         _check_keys(value, {"type"}, where)
     else:
-        raise CatalogError(f"{where}.type must be interval, once or triggered")
+        raise CatalogError(f"{where}.type must be interval, weekly, once or triggered")
     return value
 
 

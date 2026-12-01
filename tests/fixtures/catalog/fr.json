@@ -336,6 +336,48 @@
           ]
         }
       ]
+    },
+    {
+      "id": "green-bin",
+      "revision": 1,
+      "retired": false,
+      "category": "waste",
+      "room_kinds": [
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Sortir la poubelle verte",
+        "description": null,
+        "recurrence": {
+          "type": "weekly"
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": null,
+      "recommendations": {
+        "why": "La collecte a lieu un jour fixe de la semaine.",
+        "steps": [
+          "Rassembler les sacs.",
+          "Sortir la poubelle sur le trottoir.",
+          "La rentrer après le passage."
+        ],
+        "materials": [
+          "Poubelle"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Source de test",
+          "url": "https://example.org/green-bin",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
     }
   ]
 }
