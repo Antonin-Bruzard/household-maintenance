@@ -8,11 +8,11 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 
 ## Secrets
 
-- **S1** : aucun secret (clé, token, mot de passe, certificat privé) dans le code, les tests, les fixtures, la config versionnée ou l'historique de la branche. Les secrets viennent de l'environnement ou d'un gestionnaire de secrets. Le seul token utilisé en CI est `github.token` (`release.yml`).
+- **S1** : aucun secret (clé, token, mot de passe, certificat privé) dans le code, les tests, les fixtures, la config versionnée ou l'historique de la branche. Les secrets viennent de l'environnement ou d'un gestionnaire de secrets. Jetons en usage : `release.yml` utilise `github.token` explicitement (`.github/workflows/release.yml:19`) ; `actions/checkout@v4` utilise aussi par défaut le `GITHUB_TOKEN` du workflow et le garde dans la configuration Git du runner (`persist-credentials`, défaut `true`), dans chaque job de `validate.yml` (`.github/workflows/validate.yml:10`, `:21`, `:26`, `:34`) ; `scripts/verify_ha_runtime.py` crée à l'exécution des jetons Home Assistant pour le conteneur jetable de CI (`scripts/verify_ha_runtime.py:251-262`, `:449-455`), sans les afficher. Aucun de ces jetons n'est versionné.
 
 ## Entrées
 
-- **S2** : toute entrée externe (commande WebSocket, action HA, configuration de carte, fichier du catalogue, `.storage` relu) est validée au point d'entrée : type, taille, format, valeurs permises. Pour ce projet : les schémas voluptuous de `__init__.py` fixent les clés, `model.py` valide les valeurs (Source : `__init__.py:42-43`), `catalog.py` valide le catalogue strictement (Source : README « Schema »), la carte rejette une config invalide (Source : README « Lovelace card »).
+- **S2** : toute entrée externe (commande WebSocket, action HA, configuration de carte, fichier du catalogue, `.storage` relu) est validée au point d'entrée : type, taille, format, valeurs permises. Pour ce projet : les schémas voluptuous de `__init__.py` fixent les clés, `model.py` valide les valeurs (Source : `__init__.py:42-43`), `catalog.py` valide le catalogue strictement (Source : README « Schema »), la carte rejette une config invalide (Source : README « Lovelace card »). Les tâches relues de `.storage` ne sont aujourd'hui validées qu'au niveau du conteneur (`store.py:47-53`, AUD-13).
 
 ## Injections
 
@@ -31,7 +31,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 
 ## Logs et erreurs
 
-- **S9** : aucun secret, token ou donnée sensible dans les logs ; les erreurs renvoyées à l'utilisateur n'exposent pas de détails internes. Pour ce projet : les erreurs client sont `invalid_task` / `not_found` / `unauthorized` / `not_loaded` avec un message de validation. (Source : README « WebSocket API ».)
+- **S9** : aucun secret, token ou donnée sensible dans les logs ; les erreurs renvoyées à l'utilisateur n'exposent pas de détails internes. Pour ce projet : les erreurs client sont `invalid_task` / `not_found` / `unauthorized` / `not_loaded` / `invalid_format` (README « Errors », `README.md:190`). Leur message est le texte de la `ValueError` ou de l'erreur de schéma et peut reprendre la donnée refusée (ex. un `area_id` inconnu, `model.py:150-157` ; envoi par `__init__.py:102-104`). Le journal d'erreur du catalogue reprend le détail de la validation, y compris l'id fautif (`catalog.py:338-339`, `catalog.py:438-440`). Ces données viennent de l'utilisateur ou du dépôt : ce n'est pas une fuite, mais aucun secret ne doit jamais passer par ces messages.
 
 ## Données personnelles
 
@@ -60,7 +60,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
   - `title` : 1 à 200 caractères après `strip()` ;
   - `description` : au plus 4000 caractères après `strip()`, ou null.
   (Décision du 2026-12-01.)
-- **S18** : l'historique **stocké** d'une tâche garde au plus **N = 100** entrées : à chaque ajout (complétion ou date déclarée), les entrées les plus anciennes par `completed_at` sont supprimées au-delà de 100, déclarées comprises. La dernière complétion (`last_completed_at`) n'est donc jamais perdue. Choix de N : 100 entrées couvrent environ 3 mois pour une tâche quotidienne, 2 ans pour une tâche hebdomadaire et 8 ans pour une tâche mensuelle, pour environ 13 Ko par tâche dans `.storage` et dans chaque réponse `list`. (Décision du 2026-12-01 pour le plafond ; valeur N proposée par l'audit.)
+- **S18** : l'historique **stocké** d'une tâche est plafonné (décision du 2026-12-01). Valeur proposée par l'audit : **N = 100** entrées. À chaque ajout (complétion ou date déclarée), les entrées les plus anciennes par `completed_at` sont supprimées au-delà de N, déclarées comprises. L'entrée la plus récente reste, donc `last_completed_at` ne change pas ; cette valeur peut être une date déclarée (`model.py:370-375`, `model.py:510`). Ce plafond est par tâche ; le nombre total de tâches relève de S29. Choix de N : 100 entrées couvrent environ 3 mois pour une tâche quotidienne, 2 ans pour une tâche hebdomadaire et 8 ans pour une tâche mensuelle, pour environ 13 Ko par tâche dans `.storage` et dans chaque réponse `list`. (Décision du 2026-12-01 pour le principe du plafond ; la valeur N reste une proposition.)
 - **S29** : le nombre de tâches stockées est borné à 1000, pour que `list` et la réécriture complète de `.storage` restent rapides. (Décision du 2026-12-01.)
 - **S19** : les données stockées et le catalogue sont traités comme non fiables à l'affichage (voir S20), même s'ils viennent d'un administrateur.
 
@@ -78,8 +78,8 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 ### CI, scripts et livraison
 
 - **S24** : les identifiants de `scripts/verify_ha_runtime.py` sont jetables, servent uniquement au conteneur HA de CI lancé pour le job, et ne sont réutilisés nulle part. Aucun test ne vise une instance Home Assistant de production. (Source : `scripts/verify_ha_runtime.py:37-38`, README « Do not test against a production Home Assistant instance ».)
-- **S25** : chaque workflow déclare en tête `permissions: contents: read` (ou `permissions: {}`) ; un job n'élargit ses droits qu'au besoin, au niveau du job. Seul le job `release` de `release.yml` a `contents: write`. (Décision du 2026-12-01 ; `release.yml:7-14` déjà conforme.)
+- **S25** : chaque workflow déclare en tête un bloc `permissions` qui ne donne au plus que `contents: read` : `validate.yml` déclare `permissions: contents: read` ; `release.yml` garde `permissions: {}`, plus strict. Un job n'élargit ses droits qu'au besoin, au niveau du job ; seul le job `release` de `release.yml` a `contents: write`. (Décision du 2026-12-01 ; `.github/workflows/release.yml:7-14` déjà conforme, `validate.yml` sans bloc `permissions` aujourd'hui.)
 - **S26** : toutes les actions GitHub (officielles et tierces) sont épinglées par SHA de commit complet, avec le tag en commentaire (`uses: owner/action@<sha> # v4.2.2`). Les mises à jour passent par Dependabot (écosystème `github-actions` dans `.github/dependabot.yml`). (Décision du 2026-12-01.)
 - **S27** : les scripts (`scripts/*.py`, `verify.sh`, workflows) passent les arguments en liste à `subprocess` et ne construisent pas de commande shell avec une donnée externe. (Source : `scripts/verify_ha_runtime.py:423-424`, `scripts/bump_version.py:48`. (Décision du 2026-12-01.))
 - **S28** : seul `custom_components/household_maintenance/` est livré par HACS ; `prototype/` et `demo.py` n'y sont pas copiés, et `demo.py` n'écoute que sur `127.0.0.1`. (Source : README « Development and verification », `prototype/household_maintenance/local_demo.py:24`.)
-- **S31** : les outils installés en CI ont une version fixée (`pip install <paquet>==<version>`, image Docker par `@sha256:`). (Décision du 2026-12-01.)
+- **S31** : les outils installés en CI ont une version fixée (`pip install <paquet>==<version>`, image Docker par `@sha256:`). (Décision du 2026-12-01.) Portée : S31 vise les paquets installés et les images ; elle ne couvre pas les versions d'interpréteur réglées par `setup-python` / `setup-node` (`python-version: '3.13'`, `node-version: '22'`, `.github/workflows/validate.yml:13`, `:16`, `:37`). Les fixer au patch demanderait une décision séparée.
