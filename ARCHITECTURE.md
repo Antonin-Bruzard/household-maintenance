@@ -2,7 +2,7 @@
 
 Grille d'architecture du projet. Chaque règle a un numéro stable (`A1`, `A2`…), cité dans les briefs et les revues. Ne renumérote pas : une règle supprimée laisse son numéro vide, une nouvelle prend le suivant.
 
-Les règles marquées `[à valider]` sont proposées par l'audit du 2026-12-01 (`docs/audit-2026-12-01.md`) sans être déjà établies par la doc ou le code. Les autres citent leur source.
+Les règles marquées `[à valider]` sont proposées par l'audit du 2026-12-01 (`docs/audit-2026-12-01.md`) sans être déjà établies par la doc ou le code. Les règles marquées « Décision du 2026-12-01 » ont été tranchées par l'utilisateur (voir la section « Décisions du 2026-12-01 » du rapport d'audit). Les autres citent leur source.
 
 Périmètre livré : `custom_components/household_maintenance/` (seul dossier installé par HACS). `prototype/` et `demo.py` restent dans le dépôt mais ne sont pas livrés.
 
@@ -71,9 +71,10 @@ tous ──▶ const.py
 - **A14** : le frontend est en JavaScript natif servi par l'intégration, sans étape de build et sans chargement réseau. (Source : README « loads nothing from the network ».)
 - **A15** : `prototype/` et `demo.py` ne sont ni importés par `custom_components/` ni livrés. (Source : README « Development and verification » ; `grep -rn prototype custom_components/` ne trouve qu'une docstring.)
 - **A16** : tout ce que `async_setup_entry` enregistre (panneau, URL JS extra, actions, données `hass.data`) est retiré dans `async_unload_entry`, pour qu'un rechargement de l'entrée fonctionne sans redémarrer Home Assistant. `[à valider]`
-- **A17** : toute valeur numérique ou date acceptée par `model.py` a une borne haute explicite, pour que `timedelta` et les conversions de fuseau ne puissent pas déborder. `[à valider]`
+- **A17** : toute valeur numérique, date ou texte acceptée par `model.py` a une borne explicite, pour que `timedelta` et les conversions de fuseau ne puissent pas déborder. Bornes fixées : intervalle `recurrence.days` (et `recurrence_days` d'activation) de 1 à 3650 jours ; `advance_notice_days` de 0 à 365 ; années de `due_at` et `last_done_at` de 2000 à 2100 ; `title` ≤ 200 caractères ; `description` ≤ 4000 caractères ; `history` ≤ 100 entrées par tâche (S18). Le détail et le comportement en cas de dépassement sont dans S17. (Décision du 2026-12-01.)
 - **A18** : un changement du contrat WebSocket, des actions ou du format stocké est documenté dans `README.md` et couvert par `scripts/verify_ha_runtime.py` ; un changement incompatible est une version majeure. (Source : README « Releases and versioning ».)
 - **A19** : la version vient de `manifest.json`, est changée par `scripts/bump_version.py` avec son entrée `CHANGELOG.md` ; le tag et la release GitHub sont créés seulement par `.github/workflows/release.yml`. (Source : README « Releases and versioning ».)
+- **A21** : `catalog/fr.json`, `catalog/en.json` et `catalog/ids.lock` sont livrés dans `custom_components/household_maintenance/catalog/` ; `verify.sh` échoue (code non nul) si l'un d'eux manque, et les tests de `tests/test_catalog_files.py` ne sont plus sautés. Le contenu de la branche `hm-cat-content` est fusionné avant la prochaine release. (Décision du 2026-12-01.)
 
 ## Décisions (ADR)
 
@@ -88,5 +89,10 @@ Le dépôt n'a pas de dossier `docs/adr/`. Les décisions ci-dessous sont recons
 | D-05 | 2026-11-29 (1.1.0) | La carte est chargée sur tous les tableaux de bord via `add_extra_js_url`, sans ressource Lovelace manuelle. | CHANGELOG 1.1.0, `__init__.py:283-287`. |
 | D-06 | non publiée (après 1.1.0) | Catalogue de modèles en lecture seule, livré dans le dépôt, validé strictement ; `sources` jamais envoyées aux clients. | README « Task catalog ». |
 | D-07 | non publiée (après 1.1.0) | Stockage version 3 : lien `template_id` / `template_revision_seen`, entrées d'historique `declared`. | `const.py:3-7`. |
+| D-08 | 2026-12-01 | Bornes des entrées : intervalle ≤ 3650 j, préavis ≤ 365 j, années 2000–2100, titre ≤ 200, description ≤ 4000 (A17, S17). | Audit AUD-01, AUD-05 ; décision de l'utilisateur. |
+| D-09 | 2026-12-01 | Tout compte HA du foyer, invités compris, voit toutes les tâches, leurs descriptions et l'historique avec `user_id` (S22). | Audit AUD-10 ; décision de l'utilisateur. |
+| D-10 | 2026-12-01 | L'historique stocké est plafonné par tâche (S18). | Audit AUD-04 ; décision de l'utilisateur. |
+| D-11 | 2026-12-01 | CI : toutes les actions épinglées par SHA, `permissions: contents: read` par défaut, mises à jour par Dependabot (S25, S26). | Audit AUD-03 ; décision de l'utilisateur. |
+| D-12 | 2026-12-01 | Le catalogue est livré avant la prochaine release ; `verify.sh` échoue s'il manque (A21). | Audit AUD-06 ; décision de l'utilisateur. |
 
 - **A20** : le code respecte les décisions ci-dessus ; un changement de décision passe par une nouvelle ligne de ce tableau (ou un ADR dans `docs/adr/` si le dossier est créé). `[à valider]`
