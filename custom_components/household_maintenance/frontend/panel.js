@@ -21,7 +21,7 @@ const ESTIMATED_MINUTES = [1, 600];
 
 const STATUS_VALUES = ["all", "overdue", "due_today", "upcoming", "scheduled", "unscheduled", "dormant", "done"];
 const SORT_VALUES = ["computed", "due"];
-const RECURRENCE_VALUES = ["interval", "once", "triggered"];
+const RECURRENCE_VALUES = ["interval", "weekly", "once", "triggered"];
 const EFFORT_VALUES = ["low", "medium", "high"];
 const CATEGORY_VALUES = ["kitchen", "bathroom", "floors", "laundry", "waste", "outdoor", "equipment", "safety", "pets"];
 
@@ -91,8 +91,14 @@ const I18N = {
     "recurrence.interval": "Périodique (tous les N jours)",
     "recurrence.once": "Une seule fois",
     "recurrence.triggered": "Sur déclenchement",
+    "recurrence.weekly": "Jours fixes",
     "recurrence.daily": "Tous les jours",
     "recurrence.everyDays": "Tous les {days} jours",
+    "recurrence.weekly.every": "Chaque {days} à {time}",
+    "recurrence.weekly.everyOther": "Un {days} sur deux à {time}",
+    "recurrence.weekly.everyN": "Un {days} toutes les {n} semaines à {time}",
+    "recurrence.weekly.multiple": "{days} à {time}",
+    "recurrence.weekly.multipleEvery": "{days}, une semaine sur {n} à {time}",
 
     "effort.low": "Faible",
     "effort.medium": "Moyen",
@@ -147,6 +153,12 @@ const I18N = {
     "form.area": "Zone",
     "form.recurrence": "Récurrence",
     "form.days": "Tous les … jours",
+    "form.weekdays": "Jours",
+    "form.weekdaysRequired": "Choisissez au moins un jour.",
+    "form.everyWeeks": "Toutes les … semaines",
+    "form.weekTime": "Heure",
+    "form.weeksError": "Toutes les … semaines : un nombre entier entre 1 et 4.",
+    "form.timeInvalid": "Heure invalide (format HH:MM).",
     "form.due": "Échéance",
     "form.dueRequired": "Obligatoire pour une tâche périodique.",
     "form.dueOptional": "Facultative.",
@@ -315,8 +327,14 @@ const I18N = {
     "recurrence.interval": "Periodic (every N days)",
     "recurrence.once": "Once",
     "recurrence.triggered": "On trigger",
+    "recurrence.weekly": "Fixed days",
     "recurrence.daily": "Every day",
     "recurrence.everyDays": "Every {days} days",
+    "recurrence.weekly.every": "Every {days} at {time}",
+    "recurrence.weekly.everyOther": "Every other {days} at {time}",
+    "recurrence.weekly.everyN": "Every {n} weeks on {days} at {time}",
+    "recurrence.weekly.multiple": "{days} at {time}",
+    "recurrence.weekly.multipleEvery": "{days}, every {n} weeks at {time}",
 
     "effort.low": "Low",
     "effort.medium": "Medium",
@@ -371,6 +389,12 @@ const I18N = {
     "form.area": "Area",
     "form.recurrence": "Recurrence",
     "form.days": "Every … days",
+    "form.weekdays": "Days",
+    "form.weekdaysRequired": "Choose at least one day.",
+    "form.everyWeeks": "Every … weeks",
+    "form.weekTime": "Time",
+    "form.weeksError": "Every … weeks: a whole number between 1 and 4.",
+    "form.timeInvalid": "Invalid time (HH:MM).",
     "form.due": "Due date",
     "form.dueRequired": "Required for a periodic task.",
     "form.dueOptional": "Optional.",
@@ -592,10 +616,43 @@ function plural(count, one, many) {
   return `${count} ${count > 1 ? many : one}`;
 }
 
-function recurrenceText(recurrence, t) {
+function weekdayName(hass, index, style = "long") {
+  // 2024-01-01 was a Monday; index 0..6 maps Monday..Sunday.
+  const date = new Date(2024, 0, 1 + index);
+  try {
+    return new Intl.DateTimeFormat(language(hass), { weekday: style }).format(date);
+  } catch (_) {
+    return String(index);
+  }
+}
+
+function weekdaysText(hass, weekdays) {
+  const names = weekdays.map((day) => weekdayName(hass, day));
+  if (names.length === 1) return names[0];
+  try {
+    return new Intl.ListFormat(language(hass), { style: "long", type: "conjunction" }).format(names);
+  } catch (_) {
+    return names.join(", ");
+  }
+}
+
+function recurrenceText(recurrence, t, hass) {
   if (!recurrence) return "";
   if (recurrence.type === "interval") {
     return recurrence.days === 1 ? t("recurrence.daily") : t("recurrence.everyDays", { days: recurrence.days });
+  }
+  if (recurrence.type === "weekly") {
+    const weekdays = recurrence.weekdays || [];
+    const days = weekdaysText(hass, weekdays);
+    const time = recurrence.time || "08:00";
+    const every = recurrence.every_weeks || 1;
+    if (weekdays.length === 1) {
+      if (every === 1) return t("recurrence.weekly.every", { days, time });
+      if (every === 2) return t("recurrence.weekly.everyOther", { days, time });
+      return t("recurrence.weekly.everyN", { days, n: every, time });
+    }
+    if (every === 1) return t("recurrence.weekly.multiple", { days, time });
+    return t("recurrence.weekly.multipleEvery", { days, n: every, time });
   }
   if (recurrence.type === "once") return t("recurrence.once");
   if (recurrence.type === "triggered") return t("recurrence.triggered");
@@ -1260,7 +1317,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       { class: "meta" },
       h("li", { text: area || this._t("list.noArea") }),
       h("li", { text: this._dueText(task) }),
-      h("li", { text: recurrenceText(task.recurrence, this._t) }),
+      h("li", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
       task.estimated_minutes ? h("li", { text: this._t("list.estimated", { min: task.estimated_minutes }) }) : null,
       assignees.length ? h("li", { text: this._t("list.assignees", { names: assignees.join(", ") }) }) : null,
     );
@@ -1428,7 +1485,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const assignees = this._assigneeNames(task, names);
     const rows = [
       [this._t("detail.description"), task.description || this._t("detail.dash")],
-      [this._t("detail.recurrence"), recurrenceText(task.recurrence, this._t)],
+      [this._t("detail.recurrence"), recurrenceText(task.recurrence, this._t, this._hass)],
       [this._t("detail.due"), task.due_at ? formatDate(this._hass, task.due_at) : this._t("detail.dash")],
       [this._t("detail.notice"), plural(task.advance_notice_days ?? 0, this._t("detail.dayOne"), this._t("detail.dayMany"))],
       [this._t("detail.estimated"), task.estimated_minutes ? `${task.estimated_minutes} min` : this._t("detail.dash")],
@@ -1561,6 +1618,11 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const dueHint = h("span", { class: "hint" });
     const dueField = field(this._t("form.due"), due, dueHint);
     const triggeredHint = h("p", { class: "hint", text: this._t("form.triggeredHint") });
+    const weekdays = this._weekdayCheckboxes(recurrence.type === "weekly" ? recurrence.weekdays : [], this._t("form.weekdays"));
+    const everyWeeks = h("input", { name: "every_weeks", type: "number", inputMode: "numeric", min: "1", max: "4", step: "1", value: String(recurrence.every_weeks || 1) });
+    const weeksField = field(this._t("form.everyWeeks"), everyWeeks);
+    const weekTime = h("input", { name: "time", type: "time", value: recurrence.time || "08:00" });
+    const timeField = field(this._t("form.weekTime"), weekTime);
     const notice = h("input", { name: "advance_notice_days", type: "number", inputMode: "numeric", min: "0", step: "1", value: String(t.advance_notice_days ?? 7) });
     const estimated = h("input", {
       name: "estimated_minutes",
@@ -1602,8 +1664,12 @@ class HouseholdMaintenancePanel extends HTMLElement {
 
     const sync = () => {
       const type = kind.value;
+      const isWeekly = type === "weekly";
       daysField.hidden = type !== "interval";
-      dueField.hidden = type === "triggered";
+      weekdays.fieldset.hidden = !isWeekly;
+      weeksField.hidden = !isWeekly;
+      timeField.hidden = !isWeekly;
+      dueField.hidden = type === "triggered" || isWeekly;
       triggeredHint.hidden = type !== "triggered";
       due.required = type === "interval";
       dueHint.textContent = type === "interval" ? this._t("form.dueRequired") : this._t("form.dueOptional");
@@ -1619,7 +1685,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
         onsubmit: async (ev) => {
           ev.preventDefault();
           error.textContent = "";
-          const built = this._formValues({ title, description, area, kind, days, due, notice, estimated, effort, risk, userBoxes, users });
+          const built = this._formValues({ title, description, area, kind, days, weekdays: weekdays.boxes, everyWeeks, weekTime, due, notice, estimated, effort, risk, userBoxes, users });
           if (built.error) {
             error.textContent = built.error;
             return;
@@ -1650,6 +1716,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
       field(this._t("form.description"), description),
       h("div", { class: "row" }, field(this._t("form.area"), area), field(this._t("form.recurrence"), kind)),
       h("div", { class: "row" }, daysField, dueField),
+      weekdays.fieldset,
+      h("div", { class: "row" }, weeksField, timeField),
       triggeredHint,
       editing ? field(this._t("form.lastDone"), lastDone, this._t("form.lastDoneHint")) : null,
       h("div", { class: "row" }, field(this._t("form.notice"), notice, this._t("form.noticeHint")), field(this._t("form.estimated"), estimated)),
@@ -1667,6 +1735,19 @@ class HouseholdMaintenancePanel extends HTMLElement {
     return form;
   }
 
+  _weekdayCheckboxes(selected, legendText, short = false) {
+    const set = new Set(selected || []);
+    const boxes = [];
+    const labels = [];
+    for (let day = 0; day <= 6; day += 1) {
+      const box = h("input", { type: "checkbox", name: "weekdays", value: String(day), checked: set.has(day) });
+      boxes.push(box);
+      labels.push(h("label", { class: "check" }, box, weekdayName(this._hass, day, short ? "short" : "long")));
+    }
+    const fieldset = h("fieldset", {}, h("legend", { text: legendText }), labels);
+    return { fieldset, boxes };
+  }
+
   _formValues(f) {
     const title = f.title.value.trim();
     if (!title) return { error: this._t("form.titleRequired") };
@@ -1676,9 +1757,17 @@ class HouseholdMaintenancePanel extends HTMLElement {
       const days = parseInteger(f.days.value, 1);
       if (days.error || days.value === null) return { error: this._t("form.recurrenceError") };
       recurrence = { type, days: days.value };
+    } else if (type === "weekly") {
+      const weekdays = f.weekdays.filter((box) => box.checked).map((box) => Number(box.value)).sort((a, b) => a - b);
+      if (!weekdays.length) return { error: this._t("form.weekdaysRequired") };
+      const everyWeeks = parseInteger(f.everyWeeks.value, 1, 4);
+      if (everyWeeks.error || everyWeeks.value === null) return { error: this._t("form.weeksError") };
+      const time = f.weekTime.value;
+      if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(time)) return { error: this._t("form.timeInvalid") };
+      recurrence = { type, weekdays, every_weeks: everyWeeks.value, time };
     }
     let dueAt = null;
-    if (type !== "triggered") {
+    if (type !== "triggered" && type !== "weekly") {
       dueAt = fromLocalInput(f.due.value);
       if (dueAt === undefined) return { error: this._t("form.dueInvalid") };
       if (type === "interval" && !dueAt) return { error: this._t("form.dueRequiredInterval") };
@@ -1704,7 +1793,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
   _createPayload(built) {
     const payload = { ...built.values };
     const type = payload.recurrence.type;
-    if (type !== "triggered" && built.dueAt) payload.due_at = built.dueAt;
+    if (type !== "triggered" && type !== "weekly" && built.dueAt) payload.due_at = built.dueAt;
     return payload;
   }
 
@@ -1723,7 +1812,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       const after = [...values.assignees].sort();
       if (JSON.stringify(before) !== JSON.stringify(after)) changes.assignees = values.assignees;
     }
-    if (values.recurrence.type !== "triggered" && (recurrenceChanged || built.dueInput !== toLocalInput(task.due_at))) {
+    if (values.recurrence.type !== "triggered" && values.recurrence.type !== "weekly" && (recurrenceChanged || built.dueInput !== toLocalInput(task.due_at))) {
       changes.due_at = built.dueAt;
     }
     return changes;
@@ -1865,10 +1954,20 @@ class HouseholdMaintenancePanel extends HTMLElement {
     if (values.lastDone) item.last_done_at = fromLocalInput(values.lastDone);
     const type = template.defaults.recurrence.type;
     if (type === "interval" && values.freq !== null && values.freq !== undefined) item.recurrence_days = values.freq;
+    if (type === "weekly" && values.recurrence) item.recurrence = values.recurrence;
     if (values.title !== undefined) item.title = values.title;
     if (values.estimated !== undefined) item.estimated_minutes = values.estimated;
     if (values.assignees !== undefined) item.assignees = values.assignees;
     return item;
+  }
+
+  _weeklyRecurrence(boxes, everyWeeksValue, timeValue) {
+    const weekdays = boxes.filter((box) => box.checked).map((box) => Number(box.value)).sort((a, b) => a - b);
+    if (!weekdays.length) return { error: this._t("form.weekdaysRequired") };
+    const everyWeeks = parseInteger(everyWeeksValue, 1, 4);
+    if (everyWeeks.error || everyWeeks.value === null) return { error: this._t("form.weeksError") };
+    if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(timeValue)) return { error: this._t("form.timeInvalid") };
+    return { recurrence: { weekdays, every_weeks: everyWeeks.value, time: timeValue } };
   }
 
   _openActivation(template) {
@@ -1894,6 +1993,11 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const freqHint = template.frequency
       ? h("span", { class: "hint", text: this._t("activate.frequencyHint", { min: template.frequency.min_days, max: template.frequency.max_days }) })
       : null;
+    const weekdays = type === "weekly" ? this._weekdayCheckboxes([], this._t("form.weekdays")) : null;
+    const everyWeeks = h("input", { name: "every_weeks", type: "number", inputMode: "numeric", min: "1", max: "4", step: "1", value: String(defaults.recurrence.every_weeks || 1) });
+    const weeksField = field(this._t("form.everyWeeks"), everyWeeks);
+    const weekTime = h("input", { name: "time", type: "time", value: defaults.recurrence.time || "08:00" });
+    const timeField = field(this._t("form.weekTime"), weekTime);
     const estimated = h("input", {
       name: "estimated_minutes",
       type: "number",
@@ -1933,6 +2037,15 @@ class HouseholdMaintenancePanel extends HTMLElement {
         onsubmit: async (ev) => {
           ev.preventDefault();
           error.textContent = "";
+          let weeklyRecurrence = null;
+          if (type === "weekly") {
+            const parsed = this._weeklyRecurrence(weekdays.boxes, everyWeeks.value, weekTime.value);
+            if (parsed.error) {
+              error.textContent = parsed.error;
+              return;
+            }
+            weeklyRecurrence = parsed.recurrence;
+          }
           const freqParsed = type === "interval" ? parseInteger(freq.value, 1) : { value: null };
           if (type === "interval" && (freqParsed.error || freqParsed.value === null)) {
             error.textContent = this._t("form.recurrenceError");
@@ -1948,6 +2061,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
             due: due.value,
             lastDone: lastDone.value,
             freq: type === "interval" ? freqParsed.value : null,
+            recurrence: weeklyRecurrence,
             title: title.value.trim() || defaults.title,
             estimated: estimatedParsed.value,
             assignees: userBoxes.filter(({ box }) => box.checked).map(({ user }) => user.id),
@@ -1971,6 +2085,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
       warning,
       h("div", { class: "row" }, field(this._t("activate.due"), due, this._t("activate.dueHint")), field(this._t("activate.lastDone"), lastDone)),
       type === "interval" ? field(this._t("activate.frequency"), freq, freqHint) : null,
+      type === "weekly" ? weekdays.fieldset : null,
+      type === "weekly" ? h("div", { class: "row" }, weeksField, timeField) : null,
       field(this._t("activate.estimated"), estimated),
       assignees,
       error,
@@ -2015,11 +2131,20 @@ class HouseholdMaintenancePanel extends HTMLElement {
       const usageNote = template.frequency && template.frequency.basis === "usage"
         ? h("span", { class: "freq-range", text: this._t("catalog.usageBasis") })
         : null;
+      const weekdays = type === "weekly" ? this._weekdayCheckboxes([], this._t("form.weekdays"), true) : null;
+      const everyWeeks = type === "weekly"
+        ? h("input", { name: "every_weeks", type: "number", inputMode: "numeric", min: "1", max: "4", step: "1", value: String(template.defaults.recurrence.every_weeks || 1) })
+        : null;
+      const weekTime = type === "weekly"
+        ? h("input", { name: "time", type: "time", value: template.defaults.recurrence.time || "08:00" })
+        : null;
       const freqCell =
         type === "interval"
           ? h("span", { class: "freq-group" }, freq, freqRange, usageNote)
-          : h("span", { text: this._t("detail.dash") });
-      return { template, area, warning, due, lastDone, freq, type, freqCell };
+          : type === "weekly"
+            ? h("span", { class: "freq-group" }, weekdays.fieldset, everyWeeks, weekTime)
+            : h("span", { text: this._t("detail.dash") });
+      return { template, area, warning, due, lastDone, freq, type, weekdays, everyWeeks, weekTime, freqCell };
     });
 
     const error = h("p", { class: "form-error", role: "alert" });
@@ -2064,7 +2189,16 @@ class HouseholdMaintenancePanel extends HTMLElement {
           ev.preventDefault();
           error.textContent = "";
           const items = [];
-          for (const { template, area, due, lastDone, freq, type } of rows) {
+          for (const { template, area, due, lastDone, freq, type, weekdays, everyWeeks, weekTime } of rows) {
+            let recurrence = null;
+            if (type === "weekly") {
+              const parsed = this._weeklyRecurrence(weekdays.boxes, everyWeeks.value, weekTime.value);
+              if (parsed.error) {
+                error.textContent = `${template.defaults.title} : ${parsed.error}`;
+                return;
+              }
+              recurrence = parsed.recurrence;
+            }
             const freqParsed = type === "interval" ? parseInteger(freq.value, 1) : { value: null };
             if (type === "interval" && (freqParsed.error || freqParsed.value === null)) {
               error.textContent = `${template.defaults.title} : ${this._t("form.recurrenceError")}`;
@@ -2076,6 +2210,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
                 due: due.value,
                 lastDone: lastDone.value,
                 freq: type === "interval" ? freqParsed.value : null,
+                recurrence,
               }),
             );
           }

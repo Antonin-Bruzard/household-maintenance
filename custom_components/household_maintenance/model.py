@@ -16,6 +16,7 @@ must be left out of any actual-duration or workload statistic: use
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable, Mapping
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
@@ -24,7 +25,8 @@ from typing import Any
 RECURRENCE_INTERVAL = "interval"
 RECURRENCE_ONCE = "once"
 RECURRENCE_TRIGGERED = "triggered"
-RECURRENCE_TYPES = (RECURRENCE_INTERVAL, RECURRENCE_ONCE, RECURRENCE_TRIGGERED)
+RECURRENCE_WEEKLY = "weekly"
+RECURRENCE_TYPES = (RECURRENCE_INTERVAL, RECURRENCE_WEEKLY, RECURRENCE_ONCE, RECURRENCE_TRIGGERED)
 
 EFFORTS = ("low", "medium", "high")
 
@@ -57,6 +59,14 @@ ACTUAL_MINUTES_RANGE = (1, 1440)
 SHORT_TASK_MINUTES = 10
 NON_INTERVAL_OVERDUE_SCALE_DAYS = 7
 
+# Weekly recurrence: 0 = Monday … 6 = Sunday (week starts on Monday).
+WEEKDAY_MIN = 0
+WEEKDAY_MAX = 6
+EVERY_WEEKS_RANGE = (1, 4)
+DEFAULT_EVERY_WEEKS = 1
+DEFAULT_WEEKLY_TIME = "08:00"
+_TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
 _FIELD_ORDER = (
     "title",
     "description",
@@ -76,7 +86,17 @@ LAST_DONE_FIELD = "last_done_at"
 UPDATE_FIELDS = EDITABLE_FIELDS | {LAST_DONE_FIELD}
 # Fields an activation item may set, on top of the template defaults.
 ACTIVATION_FIELDS = frozenset(
-    {"template_id", "area_id", "due_at", "last_done_at", "recurrence_days", "title", "estimated_minutes", "assignees"}
+    {
+        "template_id",
+        "area_id",
+        "due_at",
+        "last_done_at",
+        "recurrence_days",
+        "recurrence",
+        "title",
+        "estimated_minutes",
+        "assignees",
+    }
 )
 MAX_ACTIVATION_ITEMS = 50
 
@@ -128,6 +148,105 @@ def _local_date(value: datetime, now: datetime) -> date:
     return value.astimezone(now.tzinfo).date()
 
 
+def _parse_time(value: Any, field: str = "time") -> tuple[int, int]:
+    """Parse a ``HH:MM`` string into ``(hour, minute)``."""
+    if not isinstance(value, str) or not _TIME_PATTERN.fullmatch(value):
+        raise ValueError(f"{field} must be HH:MM on 24 hours")
+    hour, minute = value.split(":")
+    return int(hour), int(minute)
+
+
+def _validate_weekdays(value: Any, field: str = "weekdays") -> list[int]:
+    """Normalise a weekday list: sorted, without duplicates, each 0..6."""
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{field} must be a non-empty list of weekdays")
+    result: list[int] = []
+    for weekday in value:
+        if not _is_int(weekday) or not WEEKDAY_MIN <= weekday <= WEEKDAY_MAX:
+            raise ValueError(f"{field} must be integers between {WEEKDAY_MIN} and {WEEKDAY_MAX}")
+        if weekday not in result:
+            result.append(weekday)
+    return sorted(result)
+
+
+def _anchor_monday(now: datetime) -> str:
+    """ISO date (``YYYY-MM-DD``) of the Monday of the week containing ``now``."""
+    local = now.date()
+    return (local - timedelta(days=local.weekday())).isoformat()
+
+
+def _parse_anchor(anchor: Any) -> date:
+    if not isinstance(anchor, str):
+        raise ValueError("anchor must be an ISO date")
+    try:
+        return date.fromisoformat(anchor)
+    except ValueError as exc:
+        raise ValueError("anchor must be an ISO date") from exc
+
+
+def _week_occurrence(day: date, hour: int, minute: int, tz: Any) -> datetime:
+    """A local occurrence ``datetime`` on ``day`` at ``hour:minute`` in ``tz``."""
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz)
+
+
+def next_weekly_occurrence(
+    recurrence: dict[str, Any],
+    anchor: Any,
+    reference: datetime,
+    *,
+    strict: bool = False,
+) -> datetime:
+    """Next occurrence of a ``weekly`` recurrence relative to ``reference``.
+
+    ``anchor`` is the ISO date of the Monday of the reference week. Occurrences
+    fall on the selected ``weekdays`` at ``time`` in the timezone of
+    ``reference`` (which must be aware). Only weeks whose index relative to the
+    anchor is a multiple of ``every_weeks`` are eligible. With ``strict`` the
+    returned occurrence is strictly after ``reference``; otherwise it may equal
+    ``reference`` when it falls exactly on it.
+    """
+    if reference.tzinfo is None:
+        raise ValueError("reference must be a timezone-aware datetime")
+    tz = reference.tzinfo
+    weekdays = recurrence["weekdays"]
+    every_weeks = recurrence["every_weeks"]
+    hour, minute = _parse_time(recurrence["time"])
+    anchor_monday = _parse_anchor(anchor)
+    current_monday = reference.date() - timedelta(days=reference.date().weekday())
+    base = (current_monday - anchor_monday).days // 7
+    if base < 0:
+        base = 0
+    week = base
+    while week % every_weeks != 0:
+        week += 1
+    limit = base + every_weeks * 2 + 7
+    while week <= limit:
+        monday = anchor_monday + timedelta(days=7 * week)
+        for weekday in weekdays:
+            occurrence = _week_occurrence(monday + timedelta(days=weekday), hour, minute, tz)
+            if strict:
+                if occurrence > reference:
+                    return occurrence
+            elif occurrence >= reference:
+                return occurrence
+        week += every_weeks
+    raise ValueError("weekly recurrence has no upcoming occurrence")
+
+
+def recurrence_period_days(recurrence: dict[str, Any]) -> float:
+    """Period of a recurrence in days, used for the overdue ratio.
+
+    ``interval`` uses ``days``; ``weekly`` averages its calendar slots over time
+    (``7 * every_weeks / len(weekdays)`` days); anything else is ``7``.
+    """
+    kind = recurrence["type"]
+    if kind == RECURRENCE_INTERVAL:
+        return recurrence["days"]
+    if kind == RECURRENCE_WEEKLY:
+        return 7 * recurrence["every_weeks"] / len(recurrence["weekdays"])
+    return NON_INTERVAL_OVERDUE_SCALE_DAYS
+
+
 # --------------------------------------------------------------------------
 # Field validation
 # --------------------------------------------------------------------------
@@ -163,7 +282,7 @@ def validate_recurrence(value: Any) -> dict[str, Any]:
         raise ValueError("recurrence must be an object with a type")
     kind = value.get("type")
     if kind not in RECURRENCE_TYPES:
-        raise ValueError("recurrence type must be interval, once or triggered")
+        raise ValueError("recurrence type must be interval, weekly, once or triggered")
     if kind == RECURRENCE_INTERVAL:
         if set(value) - {"type", "days"}:
             raise ValueError("interval recurrence accepts only type and days")
@@ -171,6 +290,16 @@ def validate_recurrence(value: Any) -> dict[str, Any]:
         if not _is_int(days) or days < 1:
             raise ValueError("interval recurrence days must be an integer >= 1")
         return {"type": kind, "days": days}
+    if kind == RECURRENCE_WEEKLY:
+        if set(value) - {"type", "weekdays", "every_weeks", "time"}:
+            raise ValueError("weekly recurrence accepts only type, weekdays, every_weeks and time")
+        weekdays = _validate_weekdays(value.get("weekdays"))
+        every_weeks = value.get("every_weeks", DEFAULT_EVERY_WEEKS)
+        if not _is_int(every_weeks) or not EVERY_WEEKS_RANGE[0] <= every_weeks <= EVERY_WEEKS_RANGE[1]:
+            raise ValueError(f"weekly recurrence every_weeks must be an integer between {EVERY_WEEKS_RANGE[0]} and {EVERY_WEEKS_RANGE[1]}")
+        time = value.get("time", DEFAULT_WEEKLY_TIME)
+        _parse_time(time)
+        return {"type": kind, "weekdays": weekdays, "every_weeks": every_weeks, "time": time}
     if set(value) != {"type"}:
         raise ValueError(f"{kind} recurrence accepts only type")
     return {"type": kind}
@@ -305,12 +434,18 @@ def build_task(
         raise ValueError("recurrence is required")
     candidate = {**deepcopy(_DEFAULTS), **deepcopy(payload)}
     task = _normalise_fields(candidate, set(payload), area_ids=area_ids, user_ids=user_ids)
+    anchor = None
+    if task["recurrence"]["type"] == RECURRENCE_WEEKLY:
+        anchor = _anchor_monday(now)
+        if task["due_at"] is None:
+            task["due_at"] = iso(next_weekly_occurrence(task["recurrence"], anchor, now))
     stamp = iso(now)
     return {
         "id": task_id,
         **{key: task[key] for key in _FIELD_ORDER},
         "template_id": None,
         "template_revision_seen": None,
+        "anchor": anchor,
         "history": [],
         "done_at": None,
         "created_at": stamp,
@@ -351,6 +486,11 @@ def apply_changes(
     if last_done is not None:
         candidate = declare_last_done(candidate, last_done, recompute_due="due_at" not in changes)
     updated = _normalise_fields(candidate, set(changes), area_ids=area_ids, user_ids=user_ids)
+    if updated["recurrence"]["type"] == RECURRENCE_WEEKLY:
+        if not updated.get("anchor"):
+            updated["anchor"] = _anchor_monday(now)
+        if updated["due_at"] is None:
+            updated["due_at"] = iso(next_weekly_occurrence(updated["recurrence"], updated["anchor"], now))
     if updated["recurrence"]["type"] != RECURRENCE_ONCE:
         updated["done_at"] = None
     updated["updated_at"] = iso(now)
@@ -431,6 +571,12 @@ def apply_completion(
     recurrence = updated["recurrence"]
     if recurrence["type"] == RECURRENCE_INTERVAL:
         updated["due_at"] = iso(now + timedelta(days=recurrence["days"]))
+    elif recurrence["type"] == RECURRENCE_WEEKLY:
+        current_due = parse_datetime(updated["due_at"]).astimezone(now.tzinfo)
+        candidate = next_weekly_occurrence(recurrence, updated["anchor"], current_due, strict=True)
+        if candidate < now:
+            candidate = next_weekly_occurrence(recurrence, updated["anchor"], now, strict=True)
+        updated["due_at"] = iso(candidate)
     elif recurrence["type"] == RECURRENCE_ONCE:
         updated["done_at"] = stamp
     else:
@@ -486,10 +632,8 @@ def days_overdue(task: dict[str, Any], now: datetime) -> int:
 
 
 def overdue_ratio(task: dict[str, Any], now: datetime) -> float:
-    """Lateness relative to the task frequency (days late / interval days, or / 7)."""
-    recurrence = task["recurrence"]
-    scale = recurrence["days"] if recurrence["type"] == RECURRENCE_INTERVAL else NON_INTERVAL_OVERDUE_SCALE_DAYS
-    return days_overdue(task, now) / scale
+    """Lateness relative to the task frequency (days late / period in days)."""
+    return days_overdue(task, now) / recurrence_period_days(task["recurrence"])
 
 
 def present(
@@ -505,6 +649,7 @@ def present(
     item = deepcopy(task)
     item.setdefault("template_id", None)
     item.setdefault("template_revision_seen", None)
+    item.setdefault("anchor", None)
     item["history"] = [{"declared": False, **entry} for entry in item.get("history") or []]
     item["status"] = task_status(task, now)
     item["last_completed_at"] = latest_completion(task)
@@ -604,6 +749,24 @@ def activate_template(
         if recurrence["type"] != RECURRENCE_INTERVAL:
             raise ValueError("recurrence_days applies only to interval templates")
         recurrence = validate_recurrence({"type": RECURRENCE_INTERVAL, "days": item["recurrence_days"]})
+    if "recurrence" in item:
+        if recurrence["type"] != RECURRENCE_WEEKLY:
+            raise ValueError("recurrence applies only to weekly templates")
+        item_recurrence = item["recurrence"]
+        if not isinstance(item_recurrence, dict):
+            raise ValueError("recurrence must be an object")
+        unknown = set(item_recurrence) - {"weekdays", "every_weeks", "time"}
+        if unknown:
+            raise ValueError(f"recurrence contains unsupported fields: {', '.join(sorted(unknown))}")
+        merged: dict[str, Any] = {"type": RECURRENCE_WEEKLY}
+        for key in ("weekdays", "every_weeks", "time"):
+            if key in item_recurrence:
+                merged[key] = item_recurrence[key]
+            elif key in recurrence:
+                merged[key] = recurrence[key]
+        recurrence = validate_recurrence(merged)
+    if recurrence["type"] == RECURRENCE_WEEKLY:
+        recurrence = validate_recurrence(recurrence)
     last_done = validate_last_done_at(item["last_done_at"], now) if "last_done_at" in item else None
 
     payload: dict[str, Any] = {
@@ -625,6 +788,8 @@ def activate_template(
             payload["due_at"] = iso(now)
         else:
             payload["due_at"] = iso(now + timedelta(days=recurrence["days"]))
+    elif recurrence["type"] == RECURRENCE_WEEKLY and payload.get("due_at") is None:
+        payload["due_at"] = iso(next_weekly_occurrence(recurrence, _anchor_monday(now), now))
     task = build_task(payload, task_id=task_id, now=now, area_ids=area_ids, user_ids=user_ids)
     task["template_id"] = template_id
     task["template_revision_seen"] = template["revision"]

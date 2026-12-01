@@ -73,6 +73,7 @@ TEST_CATALOG_IDS = [
     "light-bulb-dusting",
     "pet-water-bowl",
     "air-purifier-filter",
+    "green-bin",
 ]
 EVENT_UPDATED = f"{DOMAIN}_updated"
 SENSOR_ENTITY = f"sensor.{DOMAIN}_due"
@@ -571,8 +572,19 @@ def exercise_admin_contract(admin: HomeAssistantWebSocket, member_id: str, area_
     once = admin.call({"type": f"{DOMAIN}/create", "title": "Fix wardrobe hinge", "recurrence": {"type": "once"}})
     if once.get("status") != "unscheduled":
         fail(f"New one-off task without due date is not unscheduled: {once}")
-    print("Administrator create/update/trigger and v2 validation succeeded.")
-    return {"interval": interval["id"], "triggered": triggered["id"], "once": once["id"]}
+
+    admin.expect_error({"type": f"{DOMAIN}/create", "title": "Invalid", "recurrence": {"type": "weekly", "weekdays": []}}, "invalid_task")
+    admin.expect_error({"type": f"{DOMAIN}/create", "title": "Invalid", "recurrence": {"type": "weekly", "weekdays": [0], "every_weeks": 5}}, "invalid_task")
+    admin.expect_error({"type": f"{DOMAIN}/create", "title": "Invalid", "recurrence": {"type": "weekly", "weekdays": [0], "time": "25:00"}}, "invalid_task")
+    weekly = admin.call(
+        {"type": f"{DOMAIN}/create", "title": "Take out the green bin", "recurrence": {"type": "weekly", "weekdays": [0, 3], "time": "18:00"}}
+    )
+    if weekly.get("recurrence") != {"type": "weekly", "weekdays": [0, 3], "every_weeks": 1, "time": "18:00"}:
+        fail(f"Weekly create did not keep the recurrence: {weekly}")
+    if not weekly.get("due_at") or not isinstance(weekly.get("anchor"), str):
+        fail(f"Weekly create did not compute a due date and an anchor: {weekly}")
+    print("Administrator create/update/trigger, weekly create and v2 validation succeeded.")
+    return {"interval": interval["id"], "triggered": triggered["id"], "once": once["id"], "weekly": weekly["id"]}
 
 
 def exercise_member_permissions(member_token: str, member_id: str, ids: dict[str, str]) -> None:
@@ -595,6 +607,14 @@ def exercise_member_permissions(member_token: str, member_id: str, ids: dict[str
         triggered = member.call({"type": f"{DOMAIN}/complete", "task_id": ids["triggered"]})
         if triggered.get("status") != "dormant" or triggered.get("history", [{}])[-1].get("actual_minutes") is not None:
             fail(f"Triggered completion did not return the task to dormant: {triggered}")
+
+        weekly_before = by_id(list_tasks(member), ids["weekly"])
+        weekly = member.call({"type": f"{DOMAIN}/complete", "task_id": ids["weekly"]})
+        if parse_time(weekly.get("due_at")) <= parse_time(weekly_before.get("due_at")):
+            fail(f"Weekly completion did not advance the due date: {weekly_before} -> {weekly}")
+        if weekly.get("recurrence") != {"type": "weekly", "weekdays": [0, 3], "every_weeks": 1, "time": "18:00"}:
+            fail(f"Weekly completion changed the recurrence: {weekly}")
+
         once = member.call({"type": f"{DOMAIN}/complete", "task_id": ids["once"]})
         if once.get("status") != "done":
             fail(f"One-off completion did not mark the task done: {once}")
@@ -837,6 +857,7 @@ def exercise_catalog(admin: HomeAssistantWebSocket, member_token: str, area_id: 
     valid = {"template_id": "kitchen-hood-filter"}
     for items, code in (
         ([valid, {"template_id": "light-bulb-dusting"}], "invalid_task"),
+        ([valid, {"template_id": "green-bin"}], "invalid_task"),
         ([valid, {"template_id": "no-such-template"}], "invalid_task"),
         ([valid, {"template_id": "kitchen-hood-filter", "last_done_at": future}], "invalid_task"),
         ([valid, {"template_id": "kitchen-hood-filter", "area_id": "no-such-area"}], "invalid_task"),
@@ -903,6 +924,16 @@ def exercise_catalog(admin: HomeAssistantWebSocket, member_token: str, area_id: 
     if any(item.get("event", {}).get("data", {}).get("action") == "activate" for item in admin.events):
         fail(f"Activation fired more than one update event: {admin.events}")
     print("Grouped activation created five linked tasks with the default due dates and a single update event.")
+
+    green = admin.call(
+        {"type": f"{DOMAIN}/activate", "items": [{"template_id": "green-bin", "recurrence": {"weekdays": [1], "time": "07:30"}}]}
+    )
+    green_task = green["tasks"][0]
+    if green_task.get("recurrence") != {"type": "weekly", "weekdays": [1], "every_weeks": 1, "time": "07:30"}:
+        fail(f"Weekly activation did not merge the template recurrence with the item: {green_task}")
+    if not green_task.get("due_at") or not isinstance(green_task.get("anchor"), str):
+        fail(f"Weekly activation did not compute a due date and an anchor: {green_task}")
+    print("Weekly template activation requires weekdays and computes the next occurrence.")
 
     active = {
         template["id"]: template["active"]
@@ -1010,6 +1041,11 @@ def exercise_runtime(token: str) -> None:
             fail(f"Completion history did not survive restart: {interval}")
         if interval.get("title") != "Replace smoke detector battery" or interval.get("assignees") != [member_id]:
             fail(f"Task fields did not survive restart: {interval}")
+        weekly = by_id(tasks, ids["weekly"])
+        if weekly.get("recurrence") != {"type": "weekly", "weekdays": [0, 3], "every_weeks": 1, "time": "18:00"}:
+            fail(f"Weekly recurrence did not survive restart: {weekly}")
+        if not isinstance(weekly.get("anchor"), str) or not weekly.get("due_at"):
+            fail(f"Weekly anchor and due date did not survive restart: {weekly}")
         smoke = by_id(tasks, "v1-smoke-detector")
         if len(smoke.get("history", [])) != 1:
             fail(f"Migrated history did not survive restart: {smoke}")

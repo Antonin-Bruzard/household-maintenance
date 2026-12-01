@@ -25,6 +25,16 @@ const I18N = {
     "status.due_today": "Aujourd'hui",
     "status.upcoming": "Bientôt",
 
+    "recurrence.daily": "Tous les jours",
+    "recurrence.everyDays": "Tous les {days} jours",
+    "recurrence.once": "Une seule fois",
+    "recurrence.triggered": "Sur déclenchement",
+    "recurrence.weekly.every": "Chaque {days} à {time}",
+    "recurrence.weekly.everyOther": "Un {days} sur deux à {time}",
+    "recurrence.weekly.everyN": "Un {days} toutes les {n} semaines à {time}",
+    "recurrence.weekly.multiple": "{days} à {time}",
+    "recurrence.weekly.multipleEvery": "{days}, une semaine sur {n} à {time}",
+
     "config.invalid": "Configuration de carte invalide.",
     "config.limit": "household-maintenance-card : « limit » doit être un entier entre 1 et {max}.",
     "config.title": "household-maintenance-card : « title » doit être un texte (vide pour masquer l'en-tête).",
@@ -62,6 +72,16 @@ const I18N = {
     "status.overdue": "Overdue",
     "status.due_today": "Due today",
     "status.upcoming": "Upcoming",
+
+    "recurrence.daily": "Every day",
+    "recurrence.everyDays": "Every {days} days",
+    "recurrence.once": "Once",
+    "recurrence.triggered": "On trigger",
+    "recurrence.weekly.every": "Every {days} at {time}",
+    "recurrence.weekly.everyOther": "Every other {days} at {time}",
+    "recurrence.weekly.everyN": "Every {n} weeks on {days} at {time}",
+    "recurrence.weekly.multiple": "{days} at {time}",
+    "recurrence.weekly.multipleEvery": "{days}, every {n} weeks at {time}",
 
     "config.invalid": "Invalid card configuration.",
     "config.limit": "household-maintenance-card : “limit” must be an integer between 1 and {max}.",
@@ -121,6 +141,47 @@ function formatNumber(hass, value) {
   } catch (_) {
     return String(value);
   }
+}
+
+function weekdayName(hass, index, style = "long") {
+  const date = new Date(2024, 0, 1 + index);
+  try {
+    return new Intl.DateTimeFormat(lang(hass), { weekday: style }).format(date);
+  } catch (_) {
+    return String(index);
+  }
+}
+
+function recurrenceText(recurrence, t, hass) {
+  if (!recurrence) return "";
+  if (recurrence.type === "interval") {
+    return recurrence.days === 1 ? t("recurrence.daily") : t("recurrence.everyDays", { days: recurrence.days });
+  }
+  if (recurrence.type === "weekly") {
+    const weekdays = recurrence.weekdays || [];
+    const names = weekdays.map((day) => weekdayName(hass, day));
+    let days;
+    if (names.length === 1) days = names[0];
+    else {
+      try {
+        days = new Intl.ListFormat(lang(hass), { style: "long", type: "conjunction" }).format(names);
+      } catch (_) {
+        days = names.join(", ");
+      }
+    }
+    const time = recurrence.time || "08:00";
+    const every = recurrence.every_weeks || 1;
+    if (weekdays.length === 1) {
+      if (every === 1) return t("recurrence.weekly.every", { days, time });
+      if (every === 2) return t("recurrence.weekly.everyOther", { days, time });
+      return t("recurrence.weekly.everyN", { days, n: every, time });
+    }
+    if (every === 1) return t("recurrence.weekly.multiple", { days, time });
+    return t("recurrence.weekly.multipleEvery", { days, n: every, time });
+  }
+  if (recurrence.type === "once") return t("recurrence.once");
+  if (recurrence.type === "triggered") return t("recurrence.triggered");
+  return recurrence.type;
 }
 
 // Validates a card configuration and fills in the defaults. Throws an Error
@@ -456,6 +517,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
           h("span", { class: "badge", text: this._t(`status.${task.status}`) || task.status }),
           area ? h("span", { text: area }) : null,
           task.estimated_minutes ? h("span", { text: this._t("card.estimated", { min: task.estimated_minutes }) }) : null,
+          h("span", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
         ),
       ),
       h("span", { class: "done" }, input, button),
