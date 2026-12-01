@@ -252,7 +252,7 @@ Validation is strict: every key shown is required, and any other key is rejected
 | `id` | See [Identifiers](#identifiers). Unique in the file. |
 | `revision` | Integer ≥ 1, incremented whenever `frequency` or `defaults.recurrence` changes. |
 | `retired` | Boolean. A retired template cannot be activated but still resolves for the tasks linked to it. |
-| `category` | `kitchen`, `bathroom`, `floors`, `laundry`, `waste`, `outdoor`, `equipment` or `safety`. |
+| `category` | `kitchen`, `bathroom`, `floors`, `laundry`, `waste`, `outdoor`, `equipment`, `safety` or `pets`. |
 | `room_kinds` | List, possibly empty, without duplicates, of `kitchen`, `bathroom`, `toilet`, `bedroom`, `living_room`, `entrance`, `laundry_room`, `garage`, `garden`, `whole_home`. |
 | `defaults.title` | Non-empty text. |
 | `defaults.description` | Non-empty text or null. |
@@ -262,9 +262,9 @@ Validation is strict: every key shown is required, and any other key is rejected
 | `defaults.effort` | `low`, `medium` or `high`. |
 | `defaults.concrete_risk` | Boolean. |
 | `defaults` (forbidden keys) | `area_id`, `assignees` and `due_at` belong to a household and are rejected. |
-| `frequency` | Required for `interval`: `min_days` and `max_days` (integers ≥ 1, `min_days ≤ max_days`) and a non-empty `reason`; `defaults.recurrence.days` must be the midpoint `(min_days + max_days) / 2` rounded to an integer (when the midpoint ends in .5, either neighbouring integer is accepted). `null` for `once` and `triggered`. |
+| `frequency` | Required for `interval`: `min_days` and `max_days` (integers ≥ 1, `min_days ≤ max_days ≤ 2 × min_days`) and a non-empty `reason`; `defaults.recurrence.days` must be the midpoint `(min_days + max_days) / 2` rounded to an integer (when the midpoint ends in .5, either neighbouring integer is accepted). An optional `basis` takes `source` (the default) or `usage`; with `source` at least one source must cover `frequency`, with `usage` no frequency source is required because the range reflects common usage rather than a reliable standard. `null` for `once` and `triggered`. |
 | `recommendations` | `why`: one sentence on one line; `steps`: 3 to 6 non-empty texts; `materials` and `precautions`: lists of non-empty texts, possibly empty. |
-| `sources` | At least one `{"title", "url", "covers"}`; `url` starts with `https://`; `covers` lists what the source supports among `frequency`, `steps` and `precautions`. When `frequency` is set, a source must cover `frequency`; when `precautions` is not empty, a source must cover `precautions`. |
+| `sources` | At least one `{"title", "url", "covers"}`; `url` starts with `https://`; `covers` lists what the source supports among `frequency`, `steps` and `precautions`. When `frequency` is set with `basis` `source`, a source must cover `frequency`; when `precautions` is not empty, a source must cover `precautions`. |
 
 Texts must not start or end with whitespace. Sources justify the content; they are never sent to Home Assistant clients.
 
@@ -276,7 +276,7 @@ Texts must not start or end with whitespace. Sources justify the content; they a
 
 ### Languages
 
-`fr.json` and `en.json` must list the same ids in the same order. Everything that does not depend on the language must be identical in both: `revision`, `retired`, `category`, `room_kinds`, `defaults` except `title` and `description`, `frequency.min_days` and `frequency.max_days`, and for each source its `url` and `covers`. Only texts differ.
+`fr.json` and `en.json` must list the same ids in the same order. Everything that does not depend on the language must be identical in both: `revision`, `retired`, `category`, `room_kinds`, `defaults` except `title` and `description`, `frequency.min_days`, `frequency.max_days` and `frequency.basis`, and for each source its `url` and `covers`. Only texts differ.
 
 Clients choose a language with the `language` parameter: a value starting with `fr` (such as `fr` or `fr-FR`) selects French, anything else selects English. Without the parameter the Home Assistant server language is used the same way.
 

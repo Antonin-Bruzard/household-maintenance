@@ -34,7 +34,7 @@ CATALOG_DIRNAME = "catalog"
 IDS_LOCK_FILENAME = "ids.lock"
 
 ID_PATTERN = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
-CATEGORIES = ("kitchen", "bathroom", "floors", "laundry", "waste", "outdoor", "equipment", "safety")
+CATEGORIES = ("kitchen", "bathroom", "floors", "laundry", "waste", "outdoor", "equipment", "safety", "pets")
 ROOM_KINDS = (
     "kitchen",
     "bathroom",
@@ -76,6 +76,8 @@ _DEFAULTS_KEYS = {
 # Household-specific fields: a template must never carry them.
 _HOUSEHOLD_KEYS = {"area_id", "assignees", "due_at"}
 _FREQUENCY_KEYS = {"min_days", "max_days", "reason"}
+FREQUENCY_BASES = ("source", "usage")
+DEFAULT_FREQUENCY_BASIS = "source"
 _RECOMMENDATION_KEYS = {"why", "steps", "materials", "precautions"}
 _SOURCE_KEYS = {"title", "url", "covers"}
 
@@ -105,11 +107,11 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _check_keys(value: Any, expected: set[str], where: str) -> dict[str, Any]:
+def _check_keys(value: Any, expected: set[str], where: str, *, optional: set[str] = frozenset()) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise CatalogError(f"{where} must be an object")
     missing = expected - set(value)
-    unknown = set(value) - expected
+    unknown = set(value) - expected - optional
     if missing:
         raise CatalogError(f"{where} is missing: {', '.join(sorted(missing))}")
     if unknown:
@@ -200,13 +202,18 @@ def _validate_frequency(value: Any, recurrence: dict[str, Any], where: str) -> N
         return
     if value is None:
         raise CatalogError(f"{where} is required for interval recurrence")
-    frequency = _check_keys(value, _FREQUENCY_KEYS, where)
+    frequency = _check_keys(value, _FREQUENCY_KEYS, where, optional={"basis"})
     low, high = frequency["min_days"], frequency["max_days"]
     for key in ("min_days", "max_days"):
         if not _is_int(frequency[key]) or frequency[key] < 1:
             raise CatalogError(f"{where}.{key} must be an integer >= 1")
     if low > high:
         raise CatalogError(f"{where}.min_days must be <= max_days")
+    if high > 2 * low:
+        raise CatalogError(f"{where}: max_days {high} must be at most 2 times min_days {low}")
+    basis = frequency.get("basis", DEFAULT_FREQUENCY_BASIS)
+    if basis not in FREQUENCY_BASES:
+        raise CatalogError(f"{where}.basis must be one of {', '.join(FREQUENCY_BASES)}")
     days = recurrence["days"]
     # days is the rounded midpoint; with a half midpoint either neighbour is
     # accepted so the rule does not depend on a rounding convention.
@@ -241,7 +248,7 @@ def _validate_sources(value: Any, template: dict[str, Any], where: str) -> None:
         ):
             raise CatalogError(f"{place}.url must be an https:// URL")
         covered.update(_enum_list(source["covers"], COVERS, f"{place}.covers"))
-    if template["frequency"] is not None and "frequency" not in covered:
+    if template["frequency"] is not None and template["frequency"].get("basis", DEFAULT_FREQUENCY_BASIS) == "source" and "frequency" not in covered:
         raise CatalogError(f"{where}: no source covers the frequency")
     if template["recommendations"]["precautions"] and "precautions" not in covered:
         raise CatalogError(f"{where}: no source covers the precautions")
@@ -298,7 +305,7 @@ def _language_independent(template: dict[str, Any]) -> dict[str, Any]:
         "category": template["category"],
         "room_kinds": template["room_kinds"],
         "defaults": defaults,
-        "frequency": None if frequency is None else [frequency["min_days"], frequency["max_days"]],
+        "frequency": None if frequency is None else [frequency["min_days"], frequency["max_days"], frequency.get("basis", DEFAULT_FREQUENCY_BASIS)],
         "sources": [[source["url"], source["covers"]] for source in template["sources"]],
     }
 

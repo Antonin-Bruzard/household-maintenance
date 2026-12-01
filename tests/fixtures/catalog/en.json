@@ -235,6 +235,107 @@
           ]
         }
       ]
+    },
+    {
+      "id": "pet-water-bowl",
+      "revision": 1,
+      "retired": false,
+      "category": "pets",
+      "room_kinds": [
+        "kitchen",
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Clean the pet's water bowl",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 2
+        },
+        "advance_notice_days": 0,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 1,
+        "max_days": 2,
+        "reason": "A dirty bowl breeds bacteria."
+      },
+      "recommendations": {
+        "why": "A clean bowl keeps the pet healthy.",
+        "steps": [
+          "Empty the bowl.",
+          "Wash it in hot soapy water.",
+          "Rinse it and dry it.",
+          "Refill it with fresh water."
+        ],
+        "materials": [
+          "Washing-up liquid",
+          "Brush"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Test source",
+          "url": "https://example.org/pet-water-bowl",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "air-purifier-filter",
+      "revision": 1,
+      "retired": false,
+      "category": "equipment",
+      "room_kinds": [
+        "living_room",
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Clean the air purifier filter",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 90
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 60,
+        "max_days": 120,
+        "reason": "The filter clogs with use.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "A clean filter purifies the air better.",
+        "steps": [
+          "Unplug the unit.",
+          "Remove the filter.",
+          "Dust it off.",
+          "Put it back in place."
+        ],
+        "materials": [
+          "Dry cloth"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Test source",
+          "url": "https://example.org/air-purifier",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -235,6 +235,107 @@
           ]
         }
       ]
+    },
+    {
+      "id": "pet-water-bowl",
+      "revision": 1,
+      "retired": false,
+      "category": "pets",
+      "room_kinds": [
+        "kitchen",
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Nettoyer la gamelle de l'animal",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 2
+        },
+        "advance_notice_days": 0,
+        "estimated_minutes": 5,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 1,
+        "max_days": 2,
+        "reason": "Une gamelle sale favorise les bactéries."
+      },
+      "recommendations": {
+        "why": "Une gamelle propre garde l'animal en bonne santé.",
+        "steps": [
+          "Vider la gamelle.",
+          "La laver à l'eau chaude savonneuse.",
+          "La rincer et la sécher.",
+          "Remettre de l'eau fraîche."
+        ],
+        "materials": [
+          "Liquide vaisselle",
+          "Brosse"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Source de test",
+          "url": "https://example.org/pet-water-bowl",
+          "covers": [
+            "frequency",
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "air-purifier-filter",
+      "revision": 1,
+      "retired": false,
+      "category": "equipment",
+      "room_kinds": [
+        "living_room",
+        "whole_home"
+      ],
+      "defaults": {
+        "title": "Nettoyer le filtre du purificateur d'air",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 90
+        },
+        "advance_notice_days": 7,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 60,
+        "max_days": 120,
+        "reason": "Le filtre s'encrasse selon l'usage de l'appareil.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Un filtre propre purifie mieux l'air.",
+        "steps": [
+          "Débrancher l'appareil.",
+          "Retirer le filtre.",
+          "Le dépoussiérer.",
+          "Le remettre en place."
+        ],
+        "materials": [
+          "Chiffon sec"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "Source de test",
+          "url": "https://example.org/air-purifier",
+          "covers": [
+            "steps"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -23,7 +23,7 @@ const STATUS_VALUES = ["all", "overdue", "due_today", "upcoming", "scheduled", "
 const SORT_VALUES = ["computed", "due"];
 const RECURRENCE_VALUES = ["interval", "once", "triggered"];
 const EFFORT_VALUES = ["low", "medium", "high"];
-const CATEGORY_VALUES = ["kitchen", "bathroom", "floors", "laundry", "waste", "outdoor", "equipment", "safety"];
+const CATEGORY_VALUES = ["kitchen", "bathroom", "floors", "laundry", "waste", "outdoor", "equipment", "safety", "pets"];
 
 const I18N = {
   fr: {
@@ -186,6 +186,7 @@ const I18N = {
     "category.outdoor": "Extérieur",
     "category.equipment": "Équipement",
     "category.safety": "Sécurité",
+    "category.pets": "Animaux",
 
     "catalog.search": "Titre du modèle",
     "catalog.category": "Catégorie",
@@ -202,6 +203,7 @@ const I18N = {
     "catalog.precautions": "Précautions",
     "catalog.frequency": "Fréquence conseillée",
     "catalog.frequencyRange": "tous les {min} à {max} jours",
+    "catalog.usageBasis": "Fréquence d'usage, pas de norme",
     "catalog.effort": "Effort",
     "catalog.duration": "Durée estimée",
     "catalog.risk": "Risque concret",
@@ -408,6 +410,7 @@ const I18N = {
     "category.outdoor": "Outdoor",
     "category.equipment": "Equipment",
     "category.safety": "Safety",
+    "category.pets": "Pets",
 
     "catalog.search": "Template title",
     "catalog.category": "Category",
@@ -424,6 +427,7 @@ const I18N = {
     "catalog.precautions": "Precautions",
     "catalog.frequency": "Recommended frequency",
     "catalog.frequencyRange": "every {min} to {max} days",
+    "catalog.usageBasis": "Usage-based frequency, no standard",
     "catalog.effort": "Effort",
     "catalog.duration": "Estimated duration",
     "catalog.risk": "Concrete risk",
@@ -1811,6 +1815,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       body.push(
         h("h3", { text: this._t("catalog.frequency") }),
         h("p", {}, this._t("catalog.frequencyRange", { min: freq.min_days, max: freq.max_days })),
+        freq.basis === "usage" ? h("p", { class: "hint", text: this._t("catalog.usageBasis") }) : null,
         h("p", { class: "hint", text: freq.reason }),
       );
     }
@@ -2007,9 +2012,12 @@ class HouseholdMaintenancePanel extends HTMLElement {
       const freqRange = template.frequency
         ? h("span", { class: "freq-range", text: this._t("group.frequencyRange", { min: template.frequency.min_days, max: template.frequency.max_days }) })
         : null;
+      const usageNote = template.frequency && template.frequency.basis === "usage"
+        ? h("span", { class: "freq-range", text: this._t("catalog.usageBasis") })
+        : null;
       const freqCell =
         type === "interval"
-          ? h("span", { class: "freq-group" }, freq, freqRange)
+          ? h("span", { class: "freq-group" }, freq, freqRange, usageNote)
           : h("span", { text: this._t("detail.dash") });
       return { template, area, warning, due, lastDone, freq, type, freqCell };
     });
