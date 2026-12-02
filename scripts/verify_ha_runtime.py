@@ -892,6 +892,53 @@ def assert_event(ws: HomeAssistantWebSocket, action: str, task_id: str) -> None:
         fail(f"Expected {EVENT_UPDATED} {{action: {action}, task_id: {task_id}}}, got {data}")
 
 
+CI_TRIGGER_AUTOMATION_ENTITY = "automation.ci_trigger_a_household_task"
+
+
+def diagnose_missing_trigger_event(admin: HomeAssistantWebSocket, task_id: str, before: list[dict[str, Any]]) -> None:
+    """Print the automation trace and store state to explain a dropped trigger event.
+
+    Called only when the ``trigger`` assertion after ``fire_event(CI_TRIGGER_EVENT)``
+    fails, before the run fails, so the next CI failure answers why the automation
+    did not wake the task. It performs no wait and no retry, and never runs on the
+    success path.
+    """
+    print(f"=== Diagnosing the missing {EVENT_UPDATED} (trigger) event for {task_id} ===")
+    traces = admin.call({"type": "trace/list"}, allow_error=True)
+    print(f"trace/list:\n{json.dumps(traces, indent=2, default=str)}")
+    if isinstance(traces, list):
+        keys = [
+            item.get("key")
+            for item in traces
+            if isinstance(item, dict) and "ci_trigger_a_household_task" in str(item.get("key", ""))
+        ]
+        if not keys:
+            print(f"trace/list has no trace for {CI_TRIGGER_AUTOMATION_ENTITY}.")
+        for key in keys:
+            trace = admin.call({"type": "trace/get", "key": key}, allow_error=True)
+            print(f"trace/get {key}:\n{json.dumps(trace, indent=2, default=str)}")
+    after = list_tasks(admin, status="all")
+    print(
+        f"list before fire_event for {task_id}:\n"
+        f"{json.dumps([task for task in before if task.get('id') == task_id], indent=2, default=str)}"
+    )
+    print(
+        f"list after failure for {task_id}:\n"
+        f"{json.dumps([task for task in after if task.get('id') == task_id], indent=2, default=str)}"
+    )
+
+
+def fire_ci_trigger_event_and_assert(admin: HomeAssistantWebSocket, task_id: str) -> None:
+    """Fire the CI trigger event and assert the resulting event, diagnosing on failure."""
+    before = list_tasks(admin)
+    admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": task_id}})
+    try:
+        assert_event(admin, "trigger", task_id)
+    except AssertionError:
+        diagnose_missing_trigger_event(admin, task_id, before)
+        raise
+
+
 def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -> str:
     """Check the trigger/complete actions and the due sensor; return the laundry task id."""
     admin = HomeAssistantWebSocket(token)
@@ -938,8 +985,7 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
 
         # An automation (no user in its context) may trigger.
         wait_for_ci_automations(admin)
-        admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": laundry_id}})
-        assert_event(admin, "trigger", laundry_id)
+        fire_ci_trigger_event_and_assert(admin, laundry_id)
         fired = wait_for_task(admin, laundry_id, lambda task: task.get("status") == "due_today", "due_today after the automation")
         wait_for_sensor(
             admin,
@@ -973,8 +1019,7 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
 
         # An automation completes with a null user.
         wait_for_ci_automations(admin)
-        admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": laundry_id}})
-        assert_event(admin, "trigger", laundry_id)
+        fire_ci_trigger_event_and_assert(admin, laundry_id)
         wait_for_ci_automations(admin)
         admin.call({"type": "fire_event", "event_type": CI_COMPLETE_EVENT, "event_data": {"task_id": laundry_id}})
         assert_event(admin, "complete", laundry_id)
