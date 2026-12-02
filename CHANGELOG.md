@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-02
+
+### Features
+- **Household members.** The panel gets a new **Members** tab (administrators only) to add, edit and archive the people of the household, each with a name, an icon, a colour and an optional link to a Home Assistant `person.*` entity. Archived members are never deleted, so their name stays in the history.
+- **"Fait" popup.** Pressing **Fait** now opens a popup instead of completing immediately: choose the household member (pre-selected with the last member to have completed a task) and an optional actual duration with quick shortcuts (5, 10, 15, 30 minutes). The member is required when at least one active member exists.
+- **Undo (60 seconds).** Every completion or postponement can be undone for 60 seconds with an **Undo (NN s)** button shown right on the task, in the panel and on the card.
+- **Postpone.** A dated task gets a **Reporter** button (panel and card) with shortcuts **Tomorrow**, **+3 days**, **+1 week** or a custom date, starting from today at the task's due time.
+- **Task icons.** Every task now shows a display icon, and the admin task form (and activation form) accepts an optional icon; empty means automatic (template, then area, then the default broom). The catalog templates each carry a matching icon.
+- **"To do" status and the ideal window.** A task that is past its due date but still inside its ideal window is now **À faire / To do** (orange) instead of overdue, with "Overdue from …" once the window ends. The ideal window is editable in the task form (0–365 days after the due date) and pre-filled when activating an interval template.
+- **New status colours.** "Due today" is now dark blue; the other statuses keep their colour (overdue red, upcoming blue, scheduled green, grey otherwise).
+
+### Other
+- The stored format is migrated automatically to version 6 (household members, per-task icon and ideal window); no manual action is needed.
+
 ## [1.4.0] - 2026-12-02
 
 ### Features

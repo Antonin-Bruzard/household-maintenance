@@ -104,7 +104,7 @@ class CardContractTest(unittest.TestCase):
 
         self.assertEqual(
             result["stub"],
-            {"limit": 3, "title": "Maintenance", "statuses": ["overdue", "due_today", "upcoming"], "areas": []},
+            {"limit": 3, "title": "Maintenance", "statuses": ["overdue", "due_today", "due", "upcoming"], "areas": []},
         )
         self.assertEqual(result["editor"], "household-maintenance-card-editor")
         self.assertEqual(result["editorDefined"], "function")
@@ -151,7 +151,7 @@ class CardContractTest(unittest.TestCase):
                 "type": "custom:household-maintenance-card",
                 "limit": 5,
                 "title": "Maintenance",
-                "statuses": ["overdue", "due_today", "upcoming"],
+                "statuses": ["overdue", "due_today", "due", "upcoming"],
                 "areas": [],
             },
         )
@@ -207,7 +207,7 @@ class CardContractTest(unittest.TestCase):
     def test_card_counts_filtered_tasks_hides_empty_title_and_ignores_done_in_preview(self) -> None:
         source = CARD.read_text(encoding="utf-8")
         render = source.split("  _render() {", 1)[1].split("\n  }\n", 1)[0]
-        complete = source.split("async _complete(", 1)[1].split("\n  }\n", 1)[0]
+        complete = source.split("_openDoneDialog(task) {", 1)[1].split("\n  }\n", 1)[0]
 
         self.assertIn("filterTasks(this._tasks, this._config)", render)
         self.assertIn("tasks.slice(0, this._config.limit)", render)

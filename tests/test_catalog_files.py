@@ -53,6 +53,29 @@ class ShippedCatalogTest(unittest.TestCase):
                 self.assertEqual(sorted(set(locked) - ids[language]), [], f"ids removed from {language}.json")
                 self.assertEqual(sorted(ids[language] - set(locked)), [], f"ids missing from ids.lock")
 
+    def test_every_template_has_a_valid_icon(self) -> None:
+        for language in catalog.LANGUAGES:
+            document = json.loads((CATALOG_DIR / f"{language}.json").read_text(encoding="utf-8"))
+            for template in document["templates"]:
+                with self.subTest(language=language, template=template["id"]):
+                    icon = template.get("icon")
+                    self.assertIsNotNone(icon, f"{template['id']} has no icon")
+                    self.assertTrue(
+                        catalog.ICON_PATTERN.fullmatch(icon),
+                        f"{template['id']} icon {icon!r} is not mdi:<name>",
+                    )
+                    self.assertLessEqual(len(icon), catalog.ICON_MAX_LENGTH)
+
+    def test_icon_identical_across_languages(self) -> None:
+        documents = {
+            language: json.loads((CATALOG_DIR / f"{language}.json").read_text(encoding="utf-8"))
+            for language in catalog.LANGUAGES
+        }
+        for language in catalog.LANGUAGES[1:]:
+            for left, right in zip(documents[catalog.LANGUAGES[0]]["templates"], documents[language]["templates"]):
+                with self.subTest(template=left["id"], language=language):
+                    self.assertEqual(left.get("icon"), right.get("icon"), f"icon differs for {left['id']}")
+
 
 if __name__ == "__main__":
     unittest.main()
