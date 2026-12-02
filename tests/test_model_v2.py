@@ -154,7 +154,7 @@ class StatusTest(unittest.TestCase):
                 self.assertEqual(model.task_status(task, NOW), expected)
         done = model.apply_completion(make(recurrence={"type": "once"}), now=NOW, user_id="u1")
         self.assertEqual(model.task_status(done, NOW), "done")
-        self.assertEqual(set(model.STATUSES), {*cases, "done"})
+        self.assertEqual(set(model.STATUSES), {*cases, "done", "due"})
 
     def test_due_today_uses_the_calendar_day_of_now(self) -> None:
         paris = timezone(timedelta(hours=1))

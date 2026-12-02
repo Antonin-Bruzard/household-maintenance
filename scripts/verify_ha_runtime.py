@@ -814,11 +814,11 @@ def is_unauthorized(error: dict[str, Any] | None) -> bool:
 def expected_sensor(ws: HomeAssistantWebSocket) -> tuple[str, list[dict[str, Any]]]:
     """Sensor state and ``tasks`` attribute derived from the list command."""
     tasks = list_tasks(ws)
-    count = sum(1 for task in tasks if task.get("status") in ("overdue", "due_today"))
+    count = sum(1 for task in tasks if task.get("status") in ("overdue", "due_today", "due"))
     top = [
         {field: task.get(field) for field in SENSOR_TASK_FIELDS}
         for task in tasks
-        if task.get("status") in ("overdue", "due_today", "upcoming")
+        if task.get("status") in ("overdue", "due_today", "due", "upcoming")
     ][:3]
     return str(count), top
 
