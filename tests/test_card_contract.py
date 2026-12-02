@@ -233,6 +233,7 @@ def _stub_home_assistant() -> dict[str, types.ModuleType]:
         "homeassistant.helpers",
         "homeassistant.helpers.area_registry",
         "homeassistant.helpers.config_validation",
+        "homeassistant.helpers.event",
         "homeassistant.helpers.storage",
         "homeassistant.util",
         "homeassistant.util.dt",
@@ -250,6 +251,7 @@ def _stub_home_assistant() -> dict[str, types.ModuleType]:
     helpers = modules["homeassistant.helpers"]
     helpers.area_registry = modules["homeassistant.helpers.area_registry"]
     helpers.config_validation = modules["homeassistant.helpers.config_validation"]
+    helpers.event = modules["homeassistant.helpers.event"]
     modules["homeassistant.util"].dt = modules["homeassistant.util.dt"]
     return modules
 
