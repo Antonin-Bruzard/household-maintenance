@@ -18,7 +18,7 @@ class HacsContractTest(unittest.TestCase):
         self.assertTrue(manifest["documentation"].startswith("https://github.com/"))
         self.assertTrue(manifest["issue_tracker"].startswith("https://github.com/"))
         self.assertEqual(hacs["name"], "Household Maintenance")
-        self.assertEqual(hacs["homeassistant"], "2024.7.0")
+        self.assertEqual(hacs["homeassistant"], "2024.12.0")
         self.assertEqual(len([path for path in (ROOT / "custom_components").iterdir() if path.is_dir()]), 1)
         self.assertTrue((ROOT / "LICENSE").is_file())
         self.assertTrue((ROOT / "assets" / "logo.svg").is_file())

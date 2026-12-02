@@ -6,6 +6,8 @@ Local-first Home Assistant custom integration for every household task: periodic
 
 ![Household Maintenance logo](assets/logo.svg)
 
+Requires **Home Assistant 2024.12.0** or newer.
+
 ## Install with HACS
 
 1. In **HACS → Integrations → ⋮ → Custom repositories**, add `Antonin-Bruzard/household-maintenance` with category **Integration**.
@@ -420,7 +422,7 @@ bash verify.sh
 - `tests/test_catalog.py` tests the catalog loader in `catalog.py` against the fixtures in `tests/fixtures/catalog/`: every schema rule, fr/en consistency, `ids.lock`, language choice, and the empty catalog when the files are absent or invalid;
 - `tests/test_catalog_files.py` validates the shipped `catalog/*.json` files when they exist and checks that every id of `ids.lock` is present in both languages.
 
-`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that starts a disposable Home Assistant Core 2024.7.4 container seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration, then uses `scripts/verify_ha_runtime.py` to check the v1 → v4 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, and finally the v2 → v4 migration of a seeded version 2 store.
+`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that runs `scripts/verify_ha_runtime.py` against a matrix of two disposable Home Assistant Core containers — the minimum supported version `2024.12.0` and the production version `2026.11.3`, both with exact image tags — seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration. The script checks the v1 → v4 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, and finally the v2 → v4 migration of a seeded version 2 store.
 
 For a disposable Home Assistant development instance, copy the repository's `custom_components/household_maintenance` directory into that instance's `config/custom_components/`, start Home Assistant, add the integration through Settings, create a task in the panel, restart the disposable instance, and confirm the task remains. Do not test against a production Home Assistant instance.
 

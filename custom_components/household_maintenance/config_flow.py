@@ -32,14 +32,11 @@ class HouseholdMaintenanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
         """Return the options flow that customises the sidebar entry."""
-        return HouseholdMaintenanceOptionsFlow(config_entry)
+        return HouseholdMaintenanceOptionsFlow()
 
 
 class HouseholdMaintenanceOptionsFlow(config_entries.OptionsFlow):
     """Customise the sidebar panel name and icon without restarting Home Assistant."""
-
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.config_entry = config_entry
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
