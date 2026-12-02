@@ -85,7 +85,7 @@ The card is a summary only: creating, editing, deleting and sorting tasks happen
 
 ## Data model
 
-Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 5). A task contains:
+Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 6). A task contains:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -102,20 +102,21 @@ Tasks are stored locally with `homeassistant.helpers.storage.Store` under the ke
 | `effort` | `low`, `medium`, `high` | Default `medium`. |
 | `assignees` | list of Home Assistant user ids | Default empty, meaning unassigned. Never filled automatically. Unknown ids are rejected. |
 | `concrete_risk` | boolean | Default false. True when skipping the task has a real consequence (safety, damage). |
+| `icon` | string or null | Optional display icon (`mdi:<name>`). Null by default; falls back to the template, the area or `mdi:broom` (see `display_icon` below). |
 | `template_id` | string or null | Id of the [catalog](#task-catalog) template the task was activated from. Null for a task created by hand. Set only by activation. |
 | `template_revision_seen` | integer or null | Last template revision whose frequency was offered for this task (see [Frequency proposals](#frequency-proposals)). Null when `template_id` is null. |
-| `history` | list | Chronological completions: `{"completed_at", "actual_minutes", "user_id", "declared"}`. `declared` is false for a completion recorded by the integration and true for a "last time done" date declared by an administrator (see [Declared completions](#declared-completions)). |
+| `history` | list | Chronological entries, each tagged with a `kind`: `completed` entries carry `{"completed_at", "actual_minutes", "user_id", "member_id", "declared"}` and `postponed` entries carry `{"at", "from_due", "to_due", "member_id", "user_id"}`. `declared` is false for a completion recorded by the integration and true for a "last time done" date declared by an administrator (see [Declared completions](#declared-completions)). `member_id` is the [household member](#household-members) chosen in the popup (or null), while `user_id` is always the Home Assistant account that submitted the action. |
 | `done_at` | ISO string or null | Set when a `once` task is completed. |
 | `trigger_state` | object | Persisted trigger state: `phase` (`idle` or `started`), `since`, `last_fired_at`, `unavailable`, plus internal timekeeping fields. It is read-only for clients and survives a restart. |
 | `created_at`, `updated_at` | ISO strings | Maintained by the integration. |
 
-The API projection adds four computed fields: `status`, `last_completed_at` (the latest `completed_at` of the history, declared entries included, or null), `frequency_proposal` (an object or null, see [Frequency proposals](#frequency-proposals)) and `trigger_state` (for `triggered` tasks: read-only `{phase, since, last_fired_at, unavailable}`; the internal timekeeping fields are never sent). Every history entry of the projection carries `declared`. No per-person lateness statistics are computed or exposed.
+The API projection adds five computed fields: `status`, `last_completed_at` (the latest `completed_at` of the history, declared entries included, or null), `frequency_proposal` (an object or null, see [Frequency proposals](#frequency-proposals)), `trigger_state` (for `triggered` tasks: read-only `{phase, since, last_fired_at, unavailable}`; the internal timekeeping fields are never sent) and `display_icon` (the task's `icon`, else the linked template's icon, else the Home Assistant area icon, else `mdi:broom`). Every history entry of the projection carries `kind`; `postponed` entries never count as a completion. No per-person lateness statistics are computed or exposed.
 
 ### Declared completions
 
 An administrator can tell the integration when a task was last done before it was tracked, with `last_done_at` on [activation](#activation) or in the `changes` of `household_maintenance/update`:
 
-- it adds one history entry `{"completed_at": <last_done_at>, "actual_minutes": null, "user_id": null, "declared": true}`, in chronological order (the same declared date is not added twice);
+- it adds one history entry `{"kind": "completed", "completed_at": <last_done_at>, "actual_minutes": null, "user_id": null, "member_id": null, "declared": true}`, in chronological order (the same declared date is not added twice);
 - for an `interval` task, `due_at` becomes the latest completion (declared or not) plus `days`, unless the same request also sets `due_at`; the result may be in the past, which makes the task overdue;
 - for `once` and `triggered` tasks it only adds the history entry;
 - a date in the future is refused with `invalid_task`.
@@ -158,7 +159,7 @@ Ties are broken by title (case-insensitive). `sort: "due"` orders by `due_at` on
 
 ### Migration from older storage versions
 
-Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 5. A version 1 store goes through every step in order.
+Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 6. A version 1 store goes through every step in order.
 
 From version 1 to version 2:
 
@@ -182,12 +183,38 @@ From version 4 to version 5:
 - every task gets `trigger: null` and an idle `trigger_state`;
 - nothing else changes, so existing tasks keep their due dates and history.
 
+From version 5 to version 6:
+
+- the store gains `members: []` and `last_member_id: null`;
+- every task gets `icon: null`;
+- every existing history entry becomes `kind: "completed"` with `member_id: null`.
+
+## Household members
+
+The integration tracks the people of the household separately from Home Assistant users. A member is `{id, name, icon, color, person_entity_id, archived}`:
+
+- `name` is 1 to 40 characters (surrounding spaces removed) and unique, ignoring case, among non-archived members; at most 20 non-archived members;
+- `icon` is an optional `mdi:<name>` (at most 64 characters) and `color` an optional `#RRGGBB`;
+- `person_entity_id` optionally links the member to a Home Assistant `person.*` entity;
+- removing a member **archives** it: it is never deleted, so past history keeps its name.
+
+The `household_maintenance/members` command returns every member, archived ones included with their `archived` flag, plus `last_member_id` (the last member to have completed a task, used to pre-select the member in the popup on every device). Creating, updating and archiving members require an administrator.
+
+When a task is completed or postponed, the client may pass a `member_id` naming the member who did it (chosen in the popup). When at least one active member exists, `member_id` is required for the `complete` and `postpone` commands and must name an active member; the Home Assistant `complete` action keeps `member_id` optional so automations and NFC tags may omit it. The history entry records both the `member_id` and the `user_id` of the Home Assistant account that submitted the action; the account is always taken from the session or the call context and can never be supplied by the client.
+
+## Undo (60 seconds)
+
+Every successful `complete` and `postpone` returns an `undo_token` (a random, non-guessable `secrets.token_urlsafe` value). The server keeps in memory, for 60 seconds, the exact state of the task before the action. The `household_maintenance/undo {undo_token}` command restores that state exactly (due date, history without the added entry, trigger state, and `last_member_id` if needed).
+
+An undo is refused when more than 60 seconds have passed, when the task changed since the action (compared by `updated_at`), or when the requester is neither the author of the action nor an administrator. A token is single-use, and expired tokens are purged lazily without a blocking timer. In-memory undo snapshots are lost on restart, which is accepted.
+
 ## Permissions
 
-- Every authenticated Home Assistant user, whatever their role, can see the panel, list tasks, subscribe to updates, and mark **any** task as done, including a task assigned to someone else. The history entry records who completed it.
+- Every authenticated Home Assistant user, whatever their role, can see the panel, list tasks, subscribe to updates, read the [household members](#household-members), and mark **any** task as done or postpone it, including a task assigned to someone else. The history entry records who completed it and which member did it.
 - Every authenticated user can read the [task catalog](#task-catalog), so household members see the recommendations of the tasks linked to it.
-- Creating, updating, triggering and deleting tasks, activating catalog templates and answering frequency proposals require a Home Assistant administrator. Other users receive the `unauthorized` error.
+- Creating, updating, triggering and deleting tasks, activating catalog templates, answering frequency proposals and creating/updating/archiving household members require a Home Assistant administrator. Other users receive the `unauthorized` error.
 - The [actions](#actions) follow the same split: any user may call `household_maintenance.complete`; `household_maintenance.trigger` is refused for a non-admin user and allowed for administrators and for calls without a user (automations, scripts run by Home Assistant itself).
+- Undoing a completion or a postpone requires the author of the action or an administrator.
 - There is no anonymous access: every command goes through the authenticated Home Assistant WebSocket connection.
 
 ## WebSocket API
@@ -195,7 +222,13 @@ From version 4 to version 5:
 | Command | Who | Parameters | Result |
 |---|---|---|---|
 | `household_maintenance/list` | any user | optional `status`: `all` (default, every task except `done`), `overdue`, `due_today`, `upcoming`, `scheduled`, `unscheduled`, `dormant`, `done`; optional `sort`: `computed` (default) or `due` | `{"tasks": [...], "panel_path": "household-maintenance"}` |
-| `household_maintenance/complete` | any user | `task_id`, optional `actual_minutes` (integer 1–1440 or null) | the updated task |
+| `household_maintenance/complete` | any user | `task_id`, optional `actual_minutes` (integer 1–1440 or null), optional `member_id` (required when members exist) | the updated task with an `undo_token` |
+| `household_maintenance/postpone` | any user | `task_id`, `until` (date or timezone-aware datetime), optional `member_id` (required when members exist) | the updated task with an `undo_token` |
+| `household_maintenance/undo` | author or admin | `undo_token` | the restored task |
+| `household_maintenance/members` | any user | — | `{"members": [...], "last_member_id": ...}` |
+| `household_maintenance/member_create` | admin | `name`, optional `icon`, `color`, `person_entity_id` | the created member |
+| `household_maintenance/member_update` | admin | `member_id`, `changes` | the updated member |
+| `household_maintenance/member_archive` | admin | `member_id` | the archived member |
 | `household_maintenance/subscribe` | any user | — | an event message (`{"event_type": "household_maintenance_updated", "data": {"action", "task_id"}}`) after each change; cancel with `unsubscribe_events` |
 | `household_maintenance/catalog` | any user | optional `language` (default: the Home Assistant server language) | `{"language", "schema_version", "templates": [...]}`, see [Task catalog](#task-catalog) |
 | `household_maintenance/create` | admin | `title`, `recurrence`, plus any optional field from the data model | the created task |
@@ -205,11 +238,11 @@ From version 4 to version 5:
 | `household_maintenance/trigger` | admin | `task_id` of a `triggered` task | the updated task |
 | `household_maintenance/delete` | admin | `task_id` | `{"task_id": ...}` |
 
-The user recorded in a completion's history is always the authenticated user of the WebSocket connection; it cannot be supplied by the client.
+The account recorded in a completion's or postpone's history is always the authenticated user of the WebSocket connection; it cannot be supplied by the client. The `member_id` (which household member did the task) is supplied by the client but validated server-side against the active members.
 
-Editable fields are `title`, `description`, `area_id`, `recurrence`, `due_at`, `advance_notice_days`, `estimated_minutes`, `effort`, `assignees` and `concrete_risk`. `template_id` and `template_revision_seen` are not editable.
+Editable fields are `title`, `description`, `area_id`, `recurrence`, `due_at`, `advance_notice_days`, `estimated_minutes`, `effort`, `assignees`, `concrete_risk` and `icon`. `template_id` and `template_revision_seen` are not editable.
 
-Errors: `invalid_task` (invalid value, unknown area or user, unsupported field inside `changes`, triggering a non-triggered task, completing a task that is already done, unknown or retired template, future `last_done_at`, no current frequency proposal), `not_found` (unknown `task_id`), `unauthorized` (non-admin mutation), `not_loaded` (integration not configured), `invalid_format` (unknown command parameter, such as the removed `priority` on `create` or an unknown key in an activation item, or an `items` list that is empty or longer than 50).
+Errors: `invalid_task` (invalid value, unknown area, user, member or entity, unsupported field inside `changes`, triggering a non-triggered task, completing a task that is already done, unknown or retired template, future `last_done_at`, no current frequency proposal, a `member_id` that does not name an active member, or an invalid `until`), `not_found` (unknown `task_id` or `member_id`), `unauthorized` (non-admin mutation, or a non-author non-admin `undo`), `not_loaded` (integration not configured), `invalid_format` (unknown command parameter, such as the removed `priority` on `create` or an unknown key in an activation item, or an `items` list that is empty or longer than 50).
 
 Each successful change, completion included, fires the `household_maintenance_updated` event on the Home Assistant bus with `{"action", "task_id"}`. An activation fires a single event `{"action": "activate", "task_ids": [...]}` for the whole batch. Home Assistant only lets administrators subscribe to custom events with `subscribe_events`; non-admin clients use `household_maintenance/subscribe` instead.
 
@@ -363,9 +396,9 @@ The integration sends no notification itself. It gives automations two actions a
 | Action | Who | Fields | Effect |
 |---|---|---|---|
 | `household_maintenance.trigger` | administrators, and calls without a user (automations) | `task_id` (required) | Makes a `triggered` task due now. A task that is already pending keeps its original due date. |
-| `household_maintenance.complete` | any user, and calls without a user | `task_id` (required), `actual_minutes` (optional, integer 1–1440) | Records a completion, exactly like the `household_maintenance/complete` command. |
+| `household_maintenance.complete` | any user, and calls without a user | `task_id` (required), `actual_minutes` (optional, integer 1–1440), `member_id` (optional) | Records a completion, exactly like the `household_maintenance/complete` command. The optional `member_id` names the household member who did it; automations and NFC tags may omit it. |
 
-- The `user_id` of the history entry is the user who called the action. It is null when the call comes from an automation, an NFC tag or a physical button, because those calls carry no user.
+- The `user_id` of the history entry is the user who called the action. It is null when the call comes from an automation, an NFC tag or a physical button, because those calls carry no user. The `member_id`, when given, is the household member named by the caller.
 - A script started from a dashboard by a non-admin user runs as that user, so `household_maintenance.trigger` is refused there; an automation runs without a user and is allowed.
 - An unknown `task_id`, or an invalid operation (triggering a task that is not `triggered`, completing a `once` task that is already done), makes the action fail with a readable validation error, and the automation step stops with that message in the log.
 - Each successful call fires `household_maintenance_updated` with `{"action", "task_id"}`, like the WebSocket commands.
@@ -434,7 +467,7 @@ bash verify.sh
 
 `verify.sh` runs the unit tests, checks repository structure and Python/JavaScript syntax, and runs the legacy prototype regression tests. The unit tests need no Home Assistant:
 
-- `tests/test_model_v2.py`, `tests/test_model_catalog.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals and the v1 → v2 → v3 → v4 migrations;
+- `tests/test_model_v2.py`, `tests/test_model_catalog.py`, `tests/test_model_weekly.py`, `tests/test_members.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals, the v1 → v2 → v3 → v4 migrations, household members, `member_id`, the 60-second undo, `postpone` and `display_icon`;
 - `tests/test_catalog.py` tests the catalog loader in `catalog.py` against the fixtures in `tests/fixtures/catalog/`: every schema rule, fr/en consistency, `ids.lock`, language choice, and the empty catalog when the files are absent or invalid;
 - `tests/test_catalog_files.py` validates the shipped `catalog/*.json` files when they exist and checks that every id of `ids.lock` is present in both languages.
 
