@@ -7,6 +7,12 @@ node --check prototype/frontend/household-maintenance-panel.js
 node --check prototype/frontend/household-maintenance-card.js
 node --check custom_components/household_maintenance/frontend/panel.js
 node --check custom_components/household_maintenance/frontend/household-maintenance-card.js
+js_tests=(tests/js/*.test.mjs)
+if [ ! -e "${js_tests[0]}" ]; then
+  echo "No JS test files found matching tests/js/*.test.mjs" >&2
+  exit 1
+fi
+node --test "${js_tests[@]}"
 python3 - <<'PY'
 import json
 from pathlib import Path
