@@ -21,6 +21,10 @@ from .const import STORAGE_KEY, STORAGE_VERSION
 class _MaintenanceStorage(Store[dict[str, Any]]):
     """Home Assistant Store that migrates older task schemas on load."""
 
+    def __init__(self, hass: HomeAssistant, version: int, key: str, catalog: Catalog) -> None:
+        super().__init__(hass, version, key)
+        self._catalog = catalog
+
     async def _async_migrate_func(
         self, old_major_version: int, old_minor_version: int, old_data: Any
     ) -> dict[str, Any]:
@@ -36,7 +40,7 @@ class _MaintenanceStorage(Store[dict[str, Any]]):
         if old_major_version < 5:
             data = model.migrate_v4_to_v5(data)
         if old_major_version < 6:
-            data = model.migrate_v5_to_v6(data)
+            data = model.migrate_v5_to_v6(data, self._catalog.index())
         return data
 
 
@@ -48,7 +52,7 @@ class MaintenanceStore:
     """
 
     def __init__(self, hass: HomeAssistant, catalog: Catalog = EMPTY_CATALOG) -> None:
-        self._store = _MaintenanceStorage(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store = _MaintenanceStorage(hass, STORAGE_VERSION, STORAGE_KEY, catalog)
         self._hass = hass
         self._data: dict[str, Any] = {"tasks": [], "members": [], "last_member_id": None}
         self._lock = asyncio.Lock()

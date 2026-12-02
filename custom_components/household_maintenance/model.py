@@ -35,6 +35,7 @@ EFFORTS = ("low", "medium", "high")
 
 STATUS_OVERDUE = "overdue"
 STATUS_DUE_TODAY = "due_today"
+STATUS_DUE = "due"
 STATUS_UPCOMING = "upcoming"
 STATUS_SCHEDULED = "scheduled"
 STATUS_UNSCHEDULED = "unscheduled"
@@ -43,6 +44,7 @@ STATUS_DONE = "done"
 STATUSES = (
     STATUS_OVERDUE,
     STATUS_DUE_TODAY,
+    STATUS_DUE,
     STATUS_UPCOMING,
     STATUS_SCHEDULED,
     STATUS_UNSCHEDULED,
@@ -97,6 +99,7 @@ _FIELD_ORDER = (
     "trigger",
     "due_at",
     "advance_notice_days",
+    "grace_days",
     "estimated_minutes",
     "effort",
     "assignees",
@@ -122,6 +125,7 @@ ACTIVATION_FIELDS = frozenset(
         "estimated_minutes",
         "assignees",
         "icon",
+        "grace_days",
     }
 )
 MAX_ACTIVATION_ITEMS = 50
@@ -149,12 +153,17 @@ HISTORY_KINDS = (HISTORY_KIND_COMPLETED, HISTORY_KIND_POSTPONED)
 UNDO_TTL_SECONDS = 60
 POSTPONE_MAX_DAYS = 365
 
+# Ideal window (U8): days after ``due_at`` during which a task stays "due"
+# instead of "overdue" (0 keeps the previous behaviour).
+GRACE_DAYS_RANGE = (0, 365)
+
 _DEFAULTS: dict[str, Any] = {
     "description": None,
     "trigger": None,
     "area_id": None,
     "due_at": None,
     "advance_notice_days": DEFAULT_ADVANCE_NOTICE_DAYS,
+    "grace_days": 0,
     "estimated_minutes": None,
     "effort": DEFAULT_EFFORT,
     "assignees": [],
@@ -667,6 +676,15 @@ def _validate_notice(value: Any) -> int:
     return value
 
 
+def _validate_grace_days(value: Any) -> int:
+    if value is None:
+        return 0
+    low, high = GRACE_DAYS_RANGE
+    if not _is_int(value) or not low <= value <= high:
+        raise ValueError(f"grace_days must be an integer between {low} and {high}")
+    return value
+
+
 def _validate_estimated_minutes(value: Any) -> int | None:
     if value is None:
         return None
@@ -802,6 +820,7 @@ def _normalise_fields(
         raise ValueError(f"entity_id {result['trigger']['entity_id']} is not a known Home Assistant entity")
     result["due_at"] = _validate_due_at(candidate.get("due_at"))
     result["advance_notice_days"] = _validate_notice(candidate.get("advance_notice_days"))
+    result["grace_days"] = _validate_grace_days(candidate.get("grace_days"))
     result["estimated_minutes"] = _validate_estimated_minutes(candidate.get("estimated_minutes"))
     result["effort"] = _validate_effort(candidate.get("effort"))
     result["assignees"] = _validate_assignees(
@@ -1114,6 +1133,13 @@ def apply_postpone(
 # --------------------------------------------------------------------------
 
 
+def late_at(task: dict[str, Any]) -> str | None:
+    """ISO timestamp of the end of the ideal window (``due_at + grace_days``)."""
+    if task.get("due_at") is None:
+        return None
+    return iso(parse_datetime(task["due_at"]) + timedelta(days=task.get("grace_days", 0)))
+
+
 def task_status(task: dict[str, Any], now: datetime) -> str:
     """Compute the display status of a task at ``now``."""
     _require_aware(now)
@@ -1122,21 +1148,26 @@ def task_status(task: dict[str, Any], now: datetime) -> str:
         return STATUS_DONE
     if task.get("due_at") is None:
         return STATUS_DORMANT if kind == RECURRENCE_TRIGGERED else STATUS_UNSCHEDULED
-    days_until = (_local_date(parse_datetime(task["due_at"]), now) - now.date()).days
-    if days_until < 0:
-        return STATUS_OVERDUE
+    due = parse_datetime(task["due_at"])
+    days_until = (_local_date(due, now) - now.date()).days
+    if days_until > 0:
+        if days_until <= task["advance_notice_days"]:
+            return STATUS_UPCOMING
+        return STATUS_SCHEDULED
     if days_until == 0:
         return STATUS_DUE_TODAY
-    if days_until <= task["advance_notice_days"]:
-        return STATUS_UPCOMING
-    return STATUS_SCHEDULED
+    # Past the due date: still "due" within the ideal window, then "overdue".
+    if now.date() <= _local_date(due + timedelta(days=task.get("grace_days", 0)), now):
+        return STATUS_DUE
+    return STATUS_OVERDUE
 
 
 def days_overdue(task: dict[str, Any], now: datetime) -> int:
-    """Whole calendar days a task is late (0 when not overdue)."""
+    """Whole calendar days a task is late, counted from the end of the ideal window."""
     if task.get("due_at") is None:
         return 0
-    return max(0, (now.date() - _local_date(parse_datetime(task["due_at"]), now)).days)
+    late = parse_datetime(task["due_at"]) + timedelta(days=task.get("grace_days", 0))
+    return max(0, (now.date() - _local_date(late, now)).days)
 
 
 def overdue_ratio(task: dict[str, Any], now: datetime) -> float:
@@ -1182,6 +1213,7 @@ def present(
     item.setdefault("anchor", None)
     item.setdefault("trigger", None)
     item.setdefault("icon", None)
+    item.setdefault("grace_days", 0)
     if task.get("recurrence", {}).get("type") == RECURRENCE_TRIGGERED:
         item["trigger_state"] = public_trigger_state(task.get("trigger_state"))
     else:
@@ -1202,6 +1234,7 @@ def present(
     template = (templates or {}).get(task.get("template_id") or "")
     item["frequency_proposal"] = frequency_proposal(task, template)
     item["display_icon"] = display_icon(task, template, area_icons)
+    item["late_at"] = late_at(task)
     return item
 
 
@@ -1329,6 +1362,13 @@ def activate_template(
     for key in ("area_id", "assignees", "due_at", "trigger"):
         if key in item:
             payload[key] = item[key]
+    if "grace_days" in item:
+        payload["grace_days"] = item["grace_days"]
+    elif recurrence["type"] == RECURRENCE_INTERVAL:
+        frequency = template.get("frequency") or {}
+        max_days = frequency.get("max_days")
+        if _is_int(max_days):
+            payload["grace_days"] = max(0, max_days - recurrence["days"])
     if recurrence["type"] == RECURRENCE_INTERVAL and payload.get("due_at") is None:
         if last_done is not None:
             payload["due_at"] = iso(last_done + timedelta(days=recurrence["days"]))
@@ -1365,20 +1405,22 @@ def _due_key(item: dict[str, Any]) -> tuple[int, float]:
 def _computed_key(item: dict[str, Any], now: datetime) -> tuple:
     status = item["status"]
     title = item["title"].casefold()
-    if item["concrete_risk"] and status in (STATUS_OVERDUE, STATUS_DUE_TODAY):
+    if item["concrete_risk"] and status in (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_DUE):
         return (0, -overdue_ratio(item, now), (0, 0.0), title)
     if status == STATUS_OVERDUE:
         return (1, -overdue_ratio(item, now), (0, 0.0), title)
     if status == STATUS_DUE_TODAY:
         return (2, 0.0, (0, 0.0), title)
+    if status == STATUS_DUE:
+        return (3, 0.0, _due_key(item), title)
     estimated = item.get("estimated_minutes")
     if status == STATUS_UPCOMING and estimated is not None and estimated <= SHORT_TASK_MINUTES:
-        return (3, 0.0, _due_key(item), title)
+        return (4, 0.0, _due_key(item), title)
     if status == STATUS_DORMANT:
-        return (5, 0.0, (0, 0.0), title)
-    if status == STATUS_DONE:
         return (6, 0.0, (0, 0.0), title)
-    return (4, 0.0, _due_key(item), title)
+    if status == STATUS_DONE:
+        return (7, 0.0, (0, 0.0), title)
+    return (5, 0.0, _due_key(item), title)
 
 
 def sort_tasks(items: Iterable[dict[str, Any]], sort: str, now: datetime) -> list[dict[str, Any]]:
@@ -1423,8 +1465,8 @@ def list_tasks(
 # Due-tasks sensor projection
 # --------------------------------------------------------------------------
 
-DUE_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY)
-SUMMARY_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_UPCOMING)
+DUE_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_DUE)
+SUMMARY_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_DUE, STATUS_UPCOMING)
 SUMMARY_LIMIT = 3
 SUMMARY_FIELDS = ("id", "title", "status", "due_at", "area_id", "estimated_minutes", "concrete_risk")
 
@@ -1437,9 +1479,10 @@ def due_summary(
 ) -> dict[str, Any]:
     """Compute the due-tasks sensor from stored tasks.
 
-    ``count`` is the number of ``overdue`` and ``due_today`` tasks. ``tasks``
-    holds the first ``limit`` tasks of the computed order whose status is
-    ``overdue``, ``due_today`` or ``upcoming``, reduced to ``SUMMARY_FIELDS``.
+    ``count`` is the number of ``overdue``, ``due_today`` and ``due`` tasks.
+    ``tasks`` holds the first ``limit`` tasks of the computed order whose status
+    is ``overdue``, ``due_today``, ``due`` or ``upcoming``, reduced to
+    ``SUMMARY_FIELDS``.
     """
     items = list_tasks(tasks, now=now, status="all", sort=SORT_COMPUTED)
     count = sum(1 for item in items if item["status"] in DUE_STATUSES)
@@ -1757,13 +1800,36 @@ def migrate_v4_to_v5(data: Any) -> dict[str, Any]:
     return {"tasks": tasks}
 
 
-def migrate_v5_to_v6(data: Any) -> dict[str, Any]:
+def _migrate_grace_days(task: dict[str, Any], templates: Mapping[str, dict[str, Any]] | None) -> int:
+    """Default ``grace_days`` for a v5 task during the v6 migration (U8).
+
+    An ``interval`` task linked to a known template takes ``max(0, max_days -
+    days)`` (the width of its ideal window); anything else is 0.
+    """
+    recurrence = task.get("recurrence")
+    if not isinstance(recurrence, dict) or recurrence.get("type") != RECURRENCE_INTERVAL:
+        return 0
+    template_id = task.get("template_id")
+    template = (templates or {}).get(template_id) if template_id else None
+    if template is None:
+        return 0
+    frequency = template.get("frequency") or {}
+    max_days = frequency.get("max_days")
+    days = recurrence.get("days")
+    if _is_int(max_days) and _is_int(days):
+        return max(0, max_days - days)
+    return 0
+
+
+def migrate_v5_to_v6(data: Any, templates: Mapping[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Convert the whole v5 store payload to v6 (A12).
 
-    Version 6 adds household members, ``last_member_id`` and the per-task
-    ``icon`` field. Existing history entries become ``kind: "completed"`` with
-    ``member_id: null``. The top level gains ``members: []`` and
-    ``last_member_id: null``.
+    Version 6 adds household members, ``last_member_id``, the per-task ``icon``
+    and ``grace_days`` fields. Existing history entries become
+    ``kind: "completed"`` with ``member_id: null``. The top level gains
+    ``members: []`` and ``last_member_id: null``. ``templates`` is the loaded
+    catalog (``{template_id: template}``), used to backfill ``grace_days`` for
+    interval tasks; it is passed in so ``model.py`` never reads files (A2/A3).
     """
     if data is None:
         return {"tasks": [], "members": [], "last_member_id": None}
@@ -1775,6 +1841,7 @@ def migrate_v5_to_v6(data: Any) -> dict[str, Any]:
             raise ValueError("Stored v5 task is invalid")
         migrated = deepcopy(task)
         migrated.setdefault("icon", None)
+        migrated.setdefault("grace_days", _migrate_grace_days(task, templates))
         history: list[dict[str, Any]] = []
         for entry in migrated.get("history") or []:
             if not isinstance(entry, dict):
@@ -1813,6 +1880,7 @@ def validate_stored_task(task: Any) -> None:
         _parse_anchor(task.get("anchor"))
     if task.get("icon") is not None:
         _validate_icon(task.get("icon"))
+    _validate_grace_days(task.get("grace_days", 0))
     for entry in task.get("history") or []:
         if not isinstance(entry, dict) or entry.get("kind") not in HISTORY_KINDS:
             raise ValueError("Stored task history entry is invalid")
