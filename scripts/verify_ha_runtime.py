@@ -92,6 +92,7 @@ STATE_ENTITY = "input_boolean.hm_ci_wake"
 POWER_ENTITY = "input_number.hm_ci_power"
 CI_TRIGGER_EVENT = f"{DOMAIN}_ci_trigger"
 CI_COMPLETE_EVENT = f"{DOMAIN}_ci_complete"
+CI_AUTOMATION_IDS = ("household_maintenance_ci_trigger", "household_maintenance_ci_complete")
 CONFIGURATION_FILE = CONFIG_DIR / "configuration.yaml"
 AUTOMATIONS_FILE = CONFIG_DIR / "automations.yaml"
 # Classic automation syntax, accepted by Home Assistant 2024.7 and later.
@@ -849,6 +850,31 @@ def wait_for_sensor(ws: HomeAssistantWebSocket, description: str, condition=None
     fail(f"{SENSOR_ENTITY} does not reflect {description}: got {state}, expected state/tasks {expected}")
 
 
+def wait_for_ci_automations(ws: HomeAssistantWebSocket) -> None:
+    """Wait for the seeded CI automations to be loaded and enabled.
+
+    Home Assistant can answer the HTTP API and the WebSocket before the
+    automations are set up, especially on a freshly started or restarted
+    container, so a CI event fired too early is silently dropped. Wait for the
+    ``automation.*`` entities to exist and be ``on`` before firing their events.
+    """
+    deadline = time.monotonic() + 60
+    states: dict[str, str] = {}
+    while time.monotonic() < deadline:
+        registry = ws.call({"type": "config/entity_registry/list"})
+        entity_ids = [
+            entry["entity_id"]
+            for entry in registry
+            if entry.get("platform") == "automation" and entry.get("unique_id") in CI_AUTOMATION_IDS
+        ]
+        states = {state["entity_id"]: state.get("state") for state in ws.call({"type": "get_states"})}
+        if len(entity_ids) == 2 and all(states.get(entity_id) == "on" for entity_id in entity_ids):
+            print(f"CI automations loaded: {', '.join(sorted(entity_ids))}")
+            return
+        time.sleep(1)
+    fail(f"CI automations not loaded: states = {states}")
+
+
 def wait_for_task(ws: HomeAssistantWebSocket, task_id: str, condition, description: str, timeout: float = 15) -> dict[str, Any]:
     deadline = time.monotonic() + timeout
     task: dict[str, Any] = {}
@@ -911,6 +937,7 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
         print("Actions refuse a non-admin trigger, unknown task ids and invalid values.")
 
         # An automation (no user in its context) may trigger.
+        wait_for_ci_automations(admin)
         admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": laundry_id}})
         assert_event(admin, "trigger", laundry_id)
         fired = wait_for_task(admin, laundry_id, lambda task: task.get("status") == "due_today", "due_today after the automation")
@@ -945,8 +972,10 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
         )
 
         # An automation completes with a null user.
+        wait_for_ci_automations(admin)
         admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": laundry_id}})
         assert_event(admin, "trigger", laundry_id)
+        wait_for_ci_automations(admin)
         admin.call({"type": "fire_event", "event_type": CI_COMPLETE_EVENT, "event_data": {"task_id": laundry_id}})
         assert_event(admin, "complete", laundry_id)
         done = wait_for_task(admin, laundry_id, lambda task: len(task.get("history", [])) == 2, "a second history entry")
