@@ -5,8 +5,10 @@ STORAGE_KEY = f"{DOMAIN}.tasks"
 # template_revision_seen) and declared history entries. Version 4: the
 # "weekly" recurrence and its "anchor" field (no required field added, so the
 # v3 -> v4 migration is a no-op). Version 5: optional entity ``trigger`` and the
-# persisted trigger state. Older stores are migrated on load (see store.py).
-STORAGE_VERSION = 5
+# persisted trigger state. Version 6: household ``members``, ``last_member_id``
+# and the per-task ``icon`` field (history entries gain ``kind`` and
+# ``member_id``). Older stores are migrated on load (see store.py).
+STORAGE_VERSION = 6
 DATA_STORE = "store"
 # Read-only task template catalog shipped with the integration (see catalog.py).
 CATALOG_DIRECTORY = "catalog"
@@ -24,6 +26,7 @@ SERVICE_TRIGGER = "trigger"
 SERVICE_COMPLETE = "complete"
 ATTR_TASK_ID = "task_id"
 ATTR_ACTUAL_MINUTES = "actual_minutes"
+ATTR_MEMBER_ID = "member_id"
 SENSOR_DUE_KEY = "due"
 SENSOR_DUE_ICON = "mdi:broom"
 # Statuses depend on time, so the due sensor is recomputed at least this often.

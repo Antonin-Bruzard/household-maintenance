@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections.abc import Collection
+from copy import deepcopy
 from typing import Any
 from uuid import uuid4
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -32,6 +35,8 @@ class _MaintenanceStorage(Store[dict[str, Any]]):
             data = model.migrate_v3_to_v4(data)
         if old_major_version < 5:
             data = model.migrate_v4_to_v5(data)
+        if old_major_version < 6:
+            data = model.migrate_v5_to_v6(data)
         return data
 
 
@@ -44,9 +49,12 @@ class MaintenanceStore:
 
     def __init__(self, hass: HomeAssistant, catalog: Catalog = EMPTY_CATALOG) -> None:
         self._store = _MaintenanceStorage(hass, STORAGE_VERSION, STORAGE_KEY)
-        self._data: dict[str, Any] = {"tasks": []}
+        self._hass = hass
+        self._data: dict[str, Any] = {"tasks": [], "members": [], "last_member_id": None}
         self._lock = asyncio.Lock()
         self.catalog = catalog
+        # In-memory undo snapshots (U4): not persisted, purged on use and lazily.
+        self._undo = model.UndoRegistry()
 
     async def async_load(self) -> None:
         raw = await self._store.async_load()
@@ -56,7 +64,16 @@ class MaintenanceStore:
             raise ValueError("Stored maintenance data is invalid")
         for task in raw.get("tasks", []):
             model.validate_stored_task(task)
-        self._data = {"tasks": raw.get("tasks", [])}
+        members = raw.get("members", [])
+        if not isinstance(members, list):
+            raise ValueError("Stored maintenance members are invalid")
+        for member in members:
+            model.validate_stored_member(member)
+        self._data = {
+            "tasks": raw.get("tasks", []),
+            "members": members,
+            "last_member_id": raw.get("last_member_id"),
+        }
 
     async def _async_save(self) -> None:
         await self._store.async_save(self._data)
@@ -65,14 +82,25 @@ class MaintenanceStore:
         # Proposals only use language-independent fields, so any language works.
         return self.catalog.index()
 
+    def _area_icons(self) -> dict[str, str]:
+        """Map ``area_id`` to the Home Assistant area icon (U2)."""
+        registry = ar.async_get(self._hass)
+        return {area.id: area.icon for area in registry.async_list_areas() if area.icon}
+
     def _present(self, task: dict[str, Any], now) -> dict[str, Any]:
-        return model.present(task, now, self._templates())
+        return model.present(task, now, self._templates(), self._area_icons())
 
     def _index(self, task_id: str) -> int:
         for index, task in enumerate(self._data["tasks"]):
             if task["id"] == task_id:
                 return index
         raise KeyError(task_id)
+
+    def _member_index(self, member_id: str) -> int:
+        for index, member in enumerate(self._data["members"]):
+            if member["id"] == member_id:
+                return index
+        raise KeyError(member_id)
 
     async def _async_replace(self, task_id: str, mutate) -> dict:
         async with self._lock:
@@ -85,7 +113,12 @@ class MaintenanceStore:
 
     async def async_list(self, status: str = "all", sort: str = model.SORT_COMPUTED) -> list[dict]:
         return model.list_tasks(
-            self._data["tasks"], now=dt_util.now(), status=status, sort=sort, templates=self._templates()
+            self._data["tasks"],
+            now=dt_util.now(),
+            status=status,
+            sort=sort,
+            templates=self._templates(),
+            area_icons=self._area_icons(),
         )
 
     def due_summary(self) -> dict[str, Any]:
@@ -95,6 +128,14 @@ class MaintenanceStore:
     def template_activations(self) -> dict[str, list[dict[str, Any]]]:
         """Existing tasks per template id (``{"task_id", "area_id"}`` each)."""
         return model.template_activations(self._data["tasks"])
+
+    def list_members(self) -> list[dict[str, Any]]:
+        """Return a copy of every member, archived included."""
+        return [deepcopy(member) for member in self._data["members"]]
+
+    def last_member_id(self) -> str | None:
+        """The last member to complete a task, for popup pre-selection."""
+        return self._data.get("last_member_id")
 
     async def async_create(
         self,
@@ -183,14 +224,124 @@ class MaintenanceStore:
             ),
         )
 
-    async def async_complete(self, task_id: str, user_id: str | None, actual_minutes: int | None = None) -> dict:
-        return await self._async_replace(
-            task_id,
-            lambda task, now: model.apply_completion(task, now=now, user_id=user_id, actual_minutes=actual_minutes),
+    def _record_undo(self, task_before, task_after, user_id, now) -> str:
+        token = secrets.token_urlsafe()
+        snapshot = model.make_undo_snapshot(
+            task_before,
+            task_after,
+            token=token,
+            user_id=user_id,
+            last_member_id_before=self._data.get("last_member_id"),
+            now=now,
         )
+        self._undo.record(snapshot)
+        return token
+
+    async def async_complete(
+        self,
+        task_id: str,
+        user_id: str | None,
+        actual_minutes: int | None = None,
+        member_id: Any = None,
+        *,
+        require_member_id: bool = True,
+    ) -> dict:
+        async with self._lock:
+            resolved = model.resolve_member_id(
+                self._data["members"], member_id, required=require_member_id
+            )
+            index = self._index(task_id)
+            now = dt_util.now()
+            before = self._data["tasks"][index]
+            updated = model.apply_completion(
+                before, now=now, user_id=user_id, actual_minutes=actual_minutes, member_id=resolved
+            )
+            token = self._record_undo(before, updated, user_id, now)
+            self._data["tasks"][index] = updated
+            if resolved is not None:
+                self._data["last_member_id"] = resolved
+            await self._async_save()
+            result = self._present(updated, now)
+            result["undo_token"] = token
+            return result
+
+    async def async_postpone(
+        self,
+        task_id: str,
+        until: Any,
+        user_id: str | None,
+        member_id: Any = None,
+    ) -> dict:
+        async with self._lock:
+            resolved = model.resolve_member_id(self._data["members"], member_id, required=True)
+            index = self._index(task_id)
+            now = dt_util.now()
+            before = self._data["tasks"][index]
+            updated = model.apply_postpone(
+                before, now=now, until=until, member_id=resolved, user_id=user_id
+            )
+            token = self._record_undo(before, updated, user_id, now)
+            self._data["tasks"][index] = updated
+            await self._async_save()
+            result = self._present(updated, now)
+            result["undo_token"] = token
+            return result
+
+    def undo_author(self, token: str) -> str | None:
+        """Return the user who performed the action behind ``token`` (or raise KeyError)."""
+        return self._undo.author(token)
+
+    async def async_undo(self, token: str) -> dict:
+        async with self._lock:
+            now = dt_util.now()
+            snapshot = self._undo.pop(token, now=now)
+            try:
+                index = self._index(snapshot["task_id"])
+            except KeyError:
+                raise ValueError("task changed since the action") from None
+            restored = model.apply_undo(self._data["tasks"][index], snapshot, now=now)
+            self._data["tasks"][index] = restored
+            self._data["last_member_id"] = snapshot["last_member_id_before"]
+            await self._async_save()
+            return self._present(restored, now)
 
     async def async_trigger(self, task_id: str) -> dict:
         return await self._async_replace(task_id, lambda task, now: model.apply_trigger(task, now=now))
+
+    async def async_create_member(self, payload: dict, *, person_entity_ids: Collection[str] | None = None) -> dict:
+        member = model.build_member(
+            payload,
+            member_id=str(uuid4()),
+            members=self._data["members"],
+            person_entity_ids=person_entity_ids,
+        )
+        async with self._lock:
+            self._data["members"].append(member)
+            await self._async_save()
+        return deepcopy(member)
+
+    async def async_update_member(
+        self, member_id: str, changes: dict, *, person_entity_ids: Collection[str] | None = None
+    ) -> dict:
+        async with self._lock:
+            index = self._member_index(member_id)
+            updated = model.apply_member_changes(
+                self._data["members"][index],
+                changes,
+                members=self._data["members"],
+                person_entity_ids=person_entity_ids,
+            )
+            self._data["members"][index] = updated
+            await self._async_save()
+            return deepcopy(updated)
+
+    async def async_archive_member(self, member_id: str) -> dict:
+        async with self._lock:
+            index = self._member_index(member_id)
+            updated = model.archive_member(self._data["members"][index])
+            self._data["members"][index] = updated
+            await self._async_save()
+            return deepcopy(updated)
 
     def get_task(self, task_id: str) -> dict | None:
         """Return a copy of one stored task, or ``None`` when it is unknown."""

@@ -22,6 +22,7 @@ from . import catalog as catalog_module
 from . import model
 from .const import (
     ATTR_ACTUAL_MINUTES,
+    ATTR_MEMBER_ID,
     ATTR_TASK_ID,
     CARD_URL,
     CATALOG_DIRECTORY,
@@ -71,9 +72,38 @@ _FREQUENCY_PROPOSAL_SCHEMA = {
     vol.Required("task_id"): str,
     vol.Required("accept"): bool,
 }
-_COMPLETE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/complete", vol.Required("task_id"): str, vol.Optional("actual_minutes"): object}
+_COMPLETE_SCHEMA = {
+    vol.Required("type"): f"{DOMAIN}/complete",
+    vol.Required("task_id"): str,
+    vol.Optional("actual_minutes"): object,
+    vol.Optional(ATTR_MEMBER_ID): object,
+}
 _TRIGGER_SCHEMA = {vol.Required("type"): f"{DOMAIN}/trigger", vol.Required("task_id"): str}
 _DELETE_SCHEMA = {vol.Required("type"): f"{DOMAIN}/delete", vol.Required("task_id"): str}
+_MEMBERS_SCHEMA = {vol.Required("type"): f"{DOMAIN}/members"}
+_MEMBER_CREATE_SCHEMA = {
+    vol.Required("type"): f"{DOMAIN}/member_create",
+    vol.Required("name"): str,
+    vol.Optional("icon"): object,
+    vol.Optional("color"): object,
+    vol.Optional("person_entity_id"): object,
+}
+_MEMBER_UPDATE_SCHEMA = {
+    vol.Required("type"): f"{DOMAIN}/member_update",
+    vol.Required("member_id"): str,
+    vol.Required("changes"): dict,
+}
+_MEMBER_ARCHIVE_SCHEMA = {
+    vol.Required("type"): f"{DOMAIN}/member_archive",
+    vol.Required("member_id"): str,
+}
+_POSTPONE_SCHEMA = {
+    vol.Required("type"): f"{DOMAIN}/postpone",
+    vol.Required("task_id"): str,
+    vol.Required("until"): str,
+    vol.Optional(ATTR_MEMBER_ID): object,
+}
+_UNDO_SCHEMA = {vol.Required("type"): f"{DOMAIN}/undo", vol.Required("undo_token"): str}
 
 # Home Assistant actions (services) for automations, scripts, NFC tags and buttons.
 _TRIGGER_SERVICE_SCHEMA = vol.Schema({vol.Required(ATTR_TASK_ID): cv.string})
@@ -83,6 +113,7 @@ _COMPLETE_SERVICE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_ACTUAL_MINUTES): vol.Any(
             None, vol.All(vol.Coerce(int), vol.Range(*model.ACTUAL_MINUTES_RANGE))
         ),
+        vol.Optional(ATTR_MEMBER_ID): cv.string,
     }
 )
 
@@ -111,10 +142,15 @@ def _send_exception(connection: websocket_api.ActiveConnection, msg: dict, exc: 
 
 
 async def _known_references(hass: HomeAssistant) -> dict[str, set[str]]:
-    """Ids that ``area_id``, ``assignees`` and an entity trigger may reference."""
+    """Ids that ``area_id``, ``assignees``, an entity trigger or a member may reference."""
     areas = {area.id for area in ar.async_get(hass).async_list_areas()}
     users = {user.id for user in await hass.auth.async_get_users() if user.is_active and not user.system_generated}
-    return {"area_ids": areas, "user_ids": users, "entity_ids": set(hass.states.async_entity_ids())}
+    return {
+        "area_ids": areas,
+        "user_ids": users,
+        "entity_ids": set(hass.states.async_entity_ids()),
+        "person_entity_ids": set(hass.states.async_entity_ids("person")),
+    }
 
 
 @websocket_api.websocket_command(_SUBSCRIBE_SCHEMA)
@@ -315,12 +351,19 @@ def _async_remove_trigger_listeners(hass: HomeAssistant) -> None:
     data["trigger_timers"] = {}
 
 
-async def _async_apply(hass: HomeAssistant, operation: str, data: dict, user_id: str | None) -> dict[str, Any]:
+async def _async_apply(
+    hass: HomeAssistant,
+    operation: str,
+    data: dict,
+    user_id: str | None,
+    *,
+    require_member_id: bool = False,
+) -> dict[str, Any]:
     """Run one task operation and announce it on the event bus.
 
     Shared by the WebSocket commands and the Home Assistant actions; callers
-    check permissions first. Raises ``KeyError`` for an unknown task and
-    ``ValueError`` for an invalid value or operation.
+    check permissions first. Raises ``KeyError`` for an unknown task or member
+    and ``ValueError`` for an invalid value or operation.
     """
     store = _store(hass)
     result: dict[str, Any]
@@ -339,7 +382,30 @@ async def _async_apply(hass: HomeAssistant, operation: str, data: dict, user_id:
     elif operation == "frequency_proposal":
         result = await store.async_frequency_decision(data["task_id"], data["accept"])
     elif operation == "complete":
-        result = await store.async_complete(data["task_id"], user_id, data.get("actual_minutes"))
+        result = await store.async_complete(
+            data["task_id"],
+            user_id,
+            data.get("actual_minutes"),
+            data.get(ATTR_MEMBER_ID),
+            require_member_id=require_member_id,
+        )
+    elif operation == "postpone":
+        result = await store.async_postpone(
+            data["task_id"], data["until"], user_id, data.get(ATTR_MEMBER_ID)
+        )
+    elif operation == "undo":
+        result = await store.async_undo(data["undo_token"])
+    elif operation == "member_create":
+        refs = await _known_references(hass)
+        payload = {key: value for key, value in data.items() if key not in ("id", "type")}
+        result = await store.async_create_member(payload, person_entity_ids=refs["person_entity_ids"])
+    elif operation == "member_update":
+        refs = await _known_references(hass)
+        result = await store.async_update_member(
+            data["member_id"], data["changes"], person_entity_ids=refs["person_entity_ids"]
+        )
+    elif operation == "member_archive":
+        result = await store.async_archive_member(data["member_id"])
     elif operation == "trigger":
         result = await store.async_trigger(data["task_id"])
     else:
@@ -357,13 +423,16 @@ async def _mutate(
     operation: str,
     *,
     admin_only: bool = True,
+    require_member_id: bool = False,
 ) -> None:
     if not _runtime_is_available(hass, connection, msg):
         return
     if admin_only and not _require_admin(connection, msg):
         return
     try:
-        connection.send_result(msg["id"], await _async_apply(hass, operation, msg, connection.user.id))
+        connection.send_result(
+            msg["id"], await _async_apply(hass, operation, msg, connection.user.id, require_member_id=require_member_id)
+        )
     except (KeyError, ValueError) as exc:
         _send_exception(connection, msg, exc)
 
@@ -399,7 +468,68 @@ async def websocket_frequency_proposal(
 async def websocket_complete(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     # Any authenticated user may mark any task done, even one assigned to
     # someone else; the history entry records who did it.
-    await _mutate(hass, connection, msg, "complete", admin_only=False)
+    await _mutate(hass, connection, msg, "complete", admin_only=False, require_member_id=True)
+
+
+@websocket_api.websocket_command(_POSTPONE_SCHEMA)
+@websocket_api.async_response
+async def websocket_postpone(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    # Any authenticated user may postpone a task; the history entry records who.
+    await _mutate(hass, connection, msg, "postpone", admin_only=False, require_member_id=True)
+
+
+@websocket_api.websocket_command(_UNDO_SCHEMA)
+@websocket_api.async_response
+async def websocket_undo(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Undo a completion or a postpone made within the last 60 seconds.
+
+    Only the author of the action or an administrator may undo it (A10, S14).
+    """
+    if not _runtime_is_available(hass, connection, msg):
+        return
+    store = _store(hass)
+    try:
+        author = store.undo_author(msg["undo_token"])
+    except KeyError:
+        connection.send_error(msg["id"], "invalid_task", "undo token is unknown or already used")
+        return
+    if author != connection.user.id and not connection.user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Only the author or an administrator can undo this action")
+        return
+    try:
+        connection.send_result(msg["id"], await _async_apply(hass, "undo", msg, connection.user.id))
+    except (KeyError, ValueError) as exc:
+        _send_exception(connection, msg, exc)
+
+
+@websocket_api.websocket_command(_MEMBERS_SCHEMA)
+@callback
+def websocket_members(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Return every member (archived included) and the last completing member."""
+    if not _runtime_is_available(hass, connection, msg):
+        return
+    store = _store(hass)
+    connection.send_result(
+        msg["id"], {"members": store.list_members(), "last_member_id": store.last_member_id()}
+    )
+
+
+@websocket_api.websocket_command(_MEMBER_CREATE_SCHEMA)
+@websocket_api.async_response
+async def websocket_member_create(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    await _mutate(hass, connection, msg, "member_create")
+
+
+@websocket_api.websocket_command(_MEMBER_UPDATE_SCHEMA)
+@websocket_api.async_response
+async def websocket_member_update(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    await _mutate(hass, connection, msg, "member_update")
+
+
+@websocket_api.websocket_command(_MEMBER_ARCHIVE_SCHEMA)
+@websocket_api.async_response
+async def websocket_member_archive(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    await _mutate(hass, connection, msg, "member_archive")
 
 
 @websocket_api.websocket_command(_TRIGGER_SCHEMA)
@@ -452,6 +582,12 @@ async def _async_setup_runtime(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_create)
     websocket_api.async_register_command(hass, websocket_update)
     websocket_api.async_register_command(hass, websocket_complete)
+    websocket_api.async_register_command(hass, websocket_postpone)
+    websocket_api.async_register_command(hass, websocket_undo)
+    websocket_api.async_register_command(hass, websocket_members)
+    websocket_api.async_register_command(hass, websocket_member_create)
+    websocket_api.async_register_command(hass, websocket_member_update)
+    websocket_api.async_register_command(hass, websocket_member_archive)
     websocket_api.async_register_command(hass, websocket_trigger)
     websocket_api.async_register_command(hass, websocket_delete)
 

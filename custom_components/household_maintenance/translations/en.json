@@ -59,6 +59,10 @@
         "actual_minutes": {
           "name": "Actual minutes",
           "description": "Optional time actually spent on the task, from 1 to 1440 minutes."
+        },
+        "member_id": {
+          "name": "Household member",
+          "description": "Optional household member who did the task."
         }
       }
     }

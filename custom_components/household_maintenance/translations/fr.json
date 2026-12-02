@@ -59,6 +59,10 @@
         "actual_minutes": {
           "name": "Durée réelle",
           "description": "Temps réellement passé sur la tâche, de 1 à 1440 minutes (facultatif)."
+        },
+        "member_id": {
+          "name": "Membre du foyer",
+          "description": "Membre du foyer qui a fait la tâche (facultatif)."
         }
       }
     }
