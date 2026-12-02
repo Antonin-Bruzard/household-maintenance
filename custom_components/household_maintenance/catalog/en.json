@@ -2573,6 +2573,77 @@
           ]
         }
       ]
+    },
+    {
+      "id": "outdoor-solar-panels-clean",
+      "revision": 1,
+      "retired": false,
+      "category": "outdoor",
+      "room_kinds": [],
+      "defaults": {
+        "title": "Clean the solar panels",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 270
+        },
+        "advance_notice_days": 14,
+        "estimated_minutes": 45,
+        "effort": "medium",
+        "concrete_risk": true
+      },
+      "frequency": {
+        "min_days": 180,
+        "max_days": 360,
+        "reason": "Manufacturers advise cleaning when dirt becomes visible and at least once a year; more often in polluted, dusty or pollen-heavy areas. A drop in output is the signal to act.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Dust, pollen and droppings reduce how much solar panels produce.",
+        "steps": [
+          "Note the current output so you can compare before and after",
+          "Work early in the morning or in the evening, when the panels are cool",
+          "Rinse with soft water, deionized if possible, using a soft brush",
+          "Leave to air-dry and rinse stubborn residue with clean water",
+          "Compare the output before and after cleaning"
+        ],
+        "materials": [
+          "Deionized or soft water",
+          "Soft brush or sponge on a telescopic pole"
+        ],
+        "precautions": [
+          "Do not use a pressure washer, an abrasive product or an acidic or alkaline detergent",
+          "Do not touch the wiring or connections: a damaged panel can present a shock hazard, higher when wet",
+          "For panels at height or on a roof, call a professional: wear a harness, use a stable ladder and never walk on the panels",
+          "Follow the manufacturer's manual so the warranty is not voided"
+        ]
+      },
+      "sources": [
+        {
+          "title": "Comment nettoyer ses panneaux solaires (EDF solutions solaires)",
+          "url": "https://www.edf-solutions-solaires.com/guide-solaire/comment-nettoyer-des-panneaux-solaires/",
+          "covers": [
+            "frequency",
+            "steps",
+            "precautions"
+          ]
+        },
+        {
+          "title": "Quick guide to cleaning solar panels (REC)",
+          "url": "https://www.recgroup.com/sites/default/files/documents/quick_guide_cleaning_en.pdf",
+          "covers": [
+            "steps",
+            "precautions"
+          ]
+        },
+        {
+          "title": "Safe use of ladders and stepladders (Health and Safety Executive)",
+          "url": "https://www.hse.gov.uk/work-at-height/ladders/when-how-to-use-ladders-safely.htm",
+          "covers": [
+            "precautions"
+          ]
+        }
+      ]
     }
   ]
 }
