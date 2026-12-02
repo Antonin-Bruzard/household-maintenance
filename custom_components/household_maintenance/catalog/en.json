@@ -1684,7 +1684,7 @@
         "bathroom"
       ],
       "defaults": {
-        "title": "Clean the windows",
+        "title": "Clean the windows (inside and out)",
         "description": null,
         "recurrence": {
           "type": "interval",
@@ -1702,10 +1702,11 @@
         "basis": "usage"
       },
       "recommendations": {
-        "why": "Clean windows let the light in and stop grime building up.",
+        "why": "Clean windows, on both sides, let the light in and stop grime building up.",
         "steps": [
-          "Dust the frames and sills",
-          "Wash the glass with a window cleaner or water with white vinegar",
+          "Dust the frames and sills, inside and out",
+          "Wash the inside of the glass with a window cleaner or water with white vinegar",
+          "Wash the outside the same way, from a stable ladder if needed",
           "Wipe with a squeegee or a microfibre cloth",
           "Clean the frames too"
         ],
@@ -1714,7 +1715,8 @@
           "Microfibre cloth or squeegee"
         ],
         "precautions": [
-          "Use a ladder or stepladder checked before use (stiles, feet, rungs), only on firm, level ground"
+          "Use a ladder or stepladder checked before use (stiles, feet, rungs), only on firm, level ground",
+          "For the outside, do not lean out of an open window: clean from a stable ladder or call a professional"
         ]
       },
       "sources": [
@@ -2432,11 +2434,11 @@
         "kitchen"
       ],
       "defaults": {
-        "title": "Clean the pet water bowl",
+        "title": "Clean the water bowl",
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 7
+          "days": 1
         },
         "advance_notice_days": 1,
         "estimated_minutes": 5,
@@ -2444,10 +2446,9 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 7,
-        "max_days": 7,
-        "reason": "The FDA advises washing the water bowl daily; the owner does it weekly, to adjust to the household and pet.",
-        "basis": "usage"
+        "min_days": 1,
+        "max_days": 1,
+        "reason": "The FDA advises washing the water bowl daily and refilling it with fresh water."
       },
       "recommendations": {
         "why": "The water bowl builds up a biofilm and bacteria; regular cleaning stops them developing.",
@@ -2468,6 +2469,57 @@
           "title": "Proper Storage of Pet Food & Treats (U.S. Food and Drug Administration, archived)",
           "url": "https://web.archive.org/web/20261112154110/https://www.fda.gov/animal-veterinary/animal-health-literacy/proper-storage-pet-food-treats",
           "covers": [
+            "frequency",
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pets-water-fountain-clean",
+      "revision": 1,
+      "retired": false,
+      "category": "pets",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Clean the filtered water fountain",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 10
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 7,
+        "max_days": 14,
+        "reason": "No strict standard: a weekly clean keeps the water fresh; PetSafe advises a weekly check and a monthly deep clean.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "A dirty filtered bowl clogs the filter and leaves the water cloudy.",
+        "steps": [
+          "Switch off and unplug the fountain or filtered bowl",
+          "Pour out the remaining water and take apart the removable parts",
+          "Wash each part in hot, soapy water with a dedicated brush",
+          "Rinse, dry, then reassemble and refill with fresh water"
+        ],
+        "materials": [
+          "Dedicated brush",
+          "Washing-up liquid"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "How to Care for Your Fountain (PetSafe, archived)",
+          "url": "https://web.archive.org/web/20240413065334/https://www.petsafe.com/blog/how-to-care-for-your-fountain/",
+          "covers": [
             "steps"
           ]
         }
@@ -2482,7 +2534,7 @@
         "kitchen"
       ],
       "defaults": {
-        "title": "Replace the pet water fountain filter",
+        "title": "Replace the filtered water fountain filter",
         "description": null,
         "recurrence": {
           "type": "interval",

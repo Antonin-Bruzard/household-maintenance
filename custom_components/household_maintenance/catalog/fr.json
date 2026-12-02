@@ -1684,7 +1684,7 @@
         "bathroom"
       ],
       "defaults": {
-        "title": "Laver les vitres",
+        "title": "Laver les vitres (intérieur et extérieur)",
         "description": null,
         "recurrence": {
           "type": "interval",
@@ -1702,10 +1702,11 @@
         "basis": "usage"
       },
       "recommendations": {
-        "why": "Des vitres propres laissent passer la lumière et évitent que la saleté s'incruste.",
+        "why": "Des vitres propres, des deux côtés, laissent passer la lumière et évitent que la saleté s'incruste.",
         "steps": [
-          "Dépoussiérer encadrements et appuis",
-          "Laver les vitres avec un produit adapté ou de l'eau additionnée de vinaigre blanc",
+          "Dépoussiérer les encadrements et les appuis, dedans et dehors",
+          "Laver l'intérieur des vitres avec un produit adapté ou de l'eau additionnée de vinaigre blanc",
+          "Laver l'extérieur des vitres de la même façon, depuis une échelle stable si besoin",
           "Essuyer avec une raclette ou un chiffon microfibre",
           "Nettoyer aussi les encadrements"
         ],
@@ -1714,7 +1715,8 @@
           "Chiffon microfibre ou raclette"
         ],
         "precautions": [
-          "Utiliser un escabeau ou une échelle vérifiés avant usage (montants, patins, barreaux), uniquement sur un sol stable et de niveau"
+          "Utiliser un escabeau ou une échelle vérifiés avant usage (montants, patins, barreaux), uniquement sur un sol stable et de niveau",
+          "Pour l'extérieur, ne pas se pencher par une fenêtre ouverte : nettoyer depuis une échelle stable ou faire appel à un professionnel"
         ]
       },
       "sources": [
@@ -2436,7 +2438,7 @@
         "description": null,
         "recurrence": {
           "type": "interval",
-          "days": 7
+          "days": 1
         },
         "advance_notice_days": 1,
         "estimated_minutes": 5,
@@ -2444,10 +2446,9 @@
         "concrete_risk": false
       },
       "frequency": {
-        "min_days": 7,
-        "max_days": 7,
-        "reason": "La FDA conseille de laver la gamelle d'eau chaque jour ; le propriétaire le fait chaque semaine, à ajuster selon le foyer et l'animal.",
-        "basis": "usage"
+        "min_days": 1,
+        "max_days": 1,
+        "reason": "La FDA conseille de laver la gamelle d'eau chaque jour et de la remplir d'eau fraîche."
       },
       "recommendations": {
         "why": "La gamelle d'eau accumule un biofilm et des bactéries ; un nettoyage régulier évite qu'elles se développent.",
@@ -2468,6 +2469,57 @@
           "title": "Proper Storage of Pet Food & Treats (U.S. Food and Drug Administration, archived)",
           "url": "https://web.archive.org/web/20261112154110/https://www.fda.gov/animal-veterinary/animal-health-literacy/proper-storage-pet-food-treats",
           "covers": [
+            "frequency",
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pets-water-fountain-clean",
+      "revision": 1,
+      "retired": false,
+      "category": "pets",
+      "room_kinds": [
+        "kitchen"
+      ],
+      "defaults": {
+        "title": "Nettoyer la gamelle filtrante",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 10
+        },
+        "advance_notice_days": 1,
+        "estimated_minutes": 10,
+        "effort": "low",
+        "concrete_risk": false
+      },
+      "frequency": {
+        "min_days": 7,
+        "max_days": 14,
+        "reason": "Pas de norme stricte : un nettoyage hebdomadaire garde l'eau propre ; PetSafe conseille un contrôle chaque semaine et un nettoyage en profondeur chaque mois.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "Une gamelle filtrante encrassée colmate le filtre et l'eau devient trouble.",
+        "steps": [
+          "Éteindre et débrancher la fontaine ou la gamelle filtrante",
+          "Vider l'eau restante et démonter les parties amovibles",
+          "Laver chaque partie à l'eau chaude savonneuse avec une brosse dédiée",
+          "Rincer, sécher, puis la remonter et la remplir d'eau fraîche"
+        ],
+        "materials": [
+          "Brosse dédiée",
+          "Liquide vaisselle"
+        ],
+        "precautions": []
+      },
+      "sources": [
+        {
+          "title": "How to Care for Your Fountain (PetSafe, archived)",
+          "url": "https://web.archive.org/web/20240413065334/https://www.petsafe.com/blog/how-to-care-for-your-fountain/",
+          "covers": [
             "steps"
           ]
         }
@@ -2482,7 +2534,7 @@
         "kitchen"
       ],
       "defaults": {
-        "title": "Changer le filtre de la fontaine à eau",
+        "title": "Changer le filtre de la gamelle filtrante",
         "description": null,
         "recurrence": {
           "type": "interval",
@@ -2500,7 +2552,7 @@
         "basis": "usage"
       },
       "recommendations": {
-        "why": "Un filtre saturé ne filtre plus l'eau de la fontaine et peut la rendre trouble.",
+        "why": "Un filtre saturé ne filtre plus l'eau de la gamelle filtrante et peut la rendre trouble.",
         "steps": [
           "Éteindre et débrancher la fontaine",
           "Retirer le filtre usagé",
