@@ -94,6 +94,8 @@ POWER_ENTITY = "input_number.hm_ci_power"
 CI_TRIGGER_EVENT = f"{DOMAIN}_ci_trigger"
 CI_COMPLETE_EVENT = f"{DOMAIN}_ci_complete"
 CI_AUTOMATION_IDS = ("household_maintenance_ci_trigger", "household_maintenance_ci_complete")
+CI_TRIGGER_AUTOMATION_ID = "household_maintenance_ci_trigger"
+CI_COMPLETE_AUTOMATION_ID = "household_maintenance_ci_complete"
 CONFIGURATION_FILE = CONFIG_DIR / "configuration.yaml"
 AUTOMATIONS_FILE = CONFIG_DIR / "automations.yaml"
 # Classic automation syntax, accepted by Home Assistant 2024.7 and later.
@@ -851,6 +853,28 @@ def wait_for_sensor(ws: HomeAssistantWebSocket, description: str, condition=None
     fail(f"{SENSOR_ENTITY} does not reflect {description}: got {state}, expected state/tasks {expected}")
 
 
+def wait_for_core_running(ws: HomeAssistantWebSocket) -> None:
+    """Wait until Home Assistant reports the running core state.
+
+    Home Assistant answers the WebSocket API and exposes the ``automation.*``
+    entities while it is still starting, but automations only attach their
+    triggers once the core reaches ``CoreState.running`` (the
+    ``homeassistant_started`` event). An event fired during startup is therefore
+    silently ignored, so block until ``get_config`` reports ``state: RUNNING``
+    before firing any CI event.
+    """
+    deadline = time.monotonic() + 120
+    last = "unknown"
+    while time.monotonic() < deadline:
+        state = ws.call({"type": "get_config"}).get("state")
+        last = state
+        if state == "RUNNING":
+            print("Home Assistant core state: RUNNING")
+            return
+        time.sleep(1)
+    fail(f"Home Assistant did not reach the running state within 120 s (last state: {last})")
+
+
 def wait_for_ci_automations(ws: HomeAssistantWebSocket) -> None:
     """Wait for the seeded CI automations to be loaded and enabled.
 
@@ -905,19 +929,25 @@ def diagnose_missing_trigger_event(admin: HomeAssistantWebSocket, task_id: str, 
     success path.
     """
     print(f"=== Diagnosing the missing {EVENT_UPDATED} (trigger) event for {task_id} ===")
-    traces = admin.call({"type": "trace/list"}, allow_error=True)
+    traces = admin.call(
+        {"type": "trace/list", "domain": "automation", "item_id": CI_TRIGGER_AUTOMATION_ID},
+        allow_error=True,
+    )
     print(f"trace/list:\n{json.dumps(traces, indent=2, default=str)}")
-    if isinstance(traces, list):
-        keys = [
-            item.get("key")
-            for item in traces
-            if isinstance(item, dict) and "ci_trigger_a_household_task" in str(item.get("key", ""))
-        ]
-        if not keys:
-            print(f"trace/list has no trace for {CI_TRIGGER_AUTOMATION_ENTITY}.")
-        for key in keys:
-            trace = admin.call({"type": "trace/get", "key": key}, allow_error=True)
-            print(f"trace/get {key}:\n{json.dumps(trace, indent=2, default=str)}")
+    if isinstance(traces, list) and traces:
+        run_id = traces[-1].get("run_id")
+        trace = admin.call(
+            {
+                "type": "trace/get",
+                "domain": "automation",
+                "item_id": CI_TRIGGER_AUTOMATION_ID,
+                "run_id": run_id,
+            },
+            allow_error=True,
+        )
+        print(f"trace/get {run_id}:\n{json.dumps(trace, indent=2, default=str)}")
+    else:
+        print(f"trace/list has no trace for {CI_TRIGGER_AUTOMATION_ENTITY}.")
     after = list_tasks(admin, status="all")
     print(
         f"list before fire_event for {task_id}:\n"
@@ -985,6 +1015,7 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
         print("Actions refuse a non-admin trigger, unknown task ids and invalid values.")
 
         # An automation (no user in its context) may trigger.
+        wait_for_core_running(admin)
         wait_for_ci_automations(admin)
         fire_ci_trigger_event_and_assert(admin, laundry_id)
         fired = wait_for_task(admin, laundry_id, lambda task: task.get("status") == "due_today", "due_today after the automation")
