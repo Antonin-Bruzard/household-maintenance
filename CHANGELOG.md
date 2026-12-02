@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-02
+
+### Features
+- A catalog of 44 task templates in French and English, each with recommendations (why, steps, materials, precautions) and suggested frequencies.
+- A new **Catalog** tab: activate templates one by one or in bulk, across **multiple areas** (one task per area), track a "last done" date, and get suggested new frequencies after a catalog update.
+- Fixed-day recurrence (for example "every Monday at 18:00"), in addition to "every N days", one-off and triggered recurrence.
+- A French and English interface for the panel, the card and the card editor.
+- Usage-based frequency, a Pets category, and bounded ranges for every catalog value.
+
+### Fixes
+- Fixed catalog source URLs that were dead or bot-blocked.
+- Fixed the weekly recurrence anchor year and migrated the store automatically to version 4.
+- Widened grouped-activation table columns and improved the display of ranges, due help and warnings.
+
+### Other
+- Architecture and security audit, and documentation updates.
+
 ## [1.1.0] - 2026-11-29
 
 ### Features
