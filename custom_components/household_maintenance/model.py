@@ -1,4 +1,4 @@
-"""Pure task model for Household Maintenance (store schema version 5).
+"""Pure task model for Household Maintenance (store schema version 6).
 
 This module deliberately imports nothing from Home Assistant so it can be
 unit-tested on its own. Every time-dependent function takes ``now`` (a
@@ -7,12 +7,15 @@ timezone-aware ``datetime``) as a parameter. Calendar comparisons such as
 
 Validation errors raise ``ValueError`` with a human-readable message.
 
-History entries are ``{"completed_at", "actual_minutes", "user_id",
-"declared"}``. A *declared* entry (``declared: true``) records a "last time
-done" date given by an administrator, not a completion observed by the
-integration. It counts for ``last_completed_at`` and for due dates, but it
+History entries are tagged with a ``kind``: ``"completed"`` entries carry
+``{"completed_at", "actual_minutes", "user_id", "member_id", "declared"}``
+and ``"postponed"`` entries carry ``{"at", "from_due", "to_due",
+"member_id", "user_id"}``. A *declared* entry (``declared: true``) records a
+"last time done" date given by an administrator, not a completion observed by
+the integration. It counts for ``last_completed_at`` and for due dates, but it
 must be left out of any actual-duration or workload statistic: use
-``measured_history`` for those.
+``measured_history`` for those. ``"postponed"`` entries never count as a
+completion.
 """
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ EFFORTS = ("low", "medium", "high")
 
 STATUS_OVERDUE = "overdue"
 STATUS_DUE_TODAY = "due_today"
+STATUS_DUE = "due"
 STATUS_UPCOMING = "upcoming"
 STATUS_SCHEDULED = "scheduled"
 STATUS_UNSCHEDULED = "unscheduled"
@@ -40,6 +44,7 @@ STATUS_DONE = "done"
 STATUSES = (
     STATUS_OVERDUE,
     STATUS_DUE_TODAY,
+    STATUS_DUE,
     STATUS_UPCOMING,
     STATUS_SCHEDULED,
     STATUS_UNSCHEDULED,
@@ -94,10 +99,12 @@ _FIELD_ORDER = (
     "trigger",
     "due_at",
     "advance_notice_days",
+    "grace_days",
     "estimated_minutes",
     "effort",
     "assignees",
     "concrete_risk",
+    "icon",
 )
 EDITABLE_FIELDS = frozenset(_FIELD_ORDER)
 # Accepted in ``changes`` on top of EDITABLE_FIELDS; recorded as a declared
@@ -117,6 +124,8 @@ ACTIVATION_FIELDS = frozenset(
         "title",
         "estimated_minutes",
         "assignees",
+        "icon",
+        "grace_days",
     }
 )
 MAX_ACTIVATION_ITEMS = 50
@@ -124,16 +133,42 @@ MAX_ACTIVATION_ITEMS = 50
 # Sidebar panel name: non-empty after stripping, at most 40 characters (S17).
 SIDEBAR_TITLE_MAX_LENGTH = 40
 
+# Optional task / member display icon: ``mdi:<name>``, at most 64 characters.
+ICON_PATTERN = re.compile(r"^mdi:[a-z0-9-]+$")
+ICON_MAX_LENGTH = 64
+DEFAULT_TASK_ICON = "mdi:broom"
+
+# Household members (U1).
+MEMBER_NAME_MAX_LENGTH = 40
+MEMBER_MAX_ACTIVE = 20
+PERSON_ENTITY_PREFIX = "person."
+COLOR_PATTERN = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+# History entry kinds.
+HISTORY_KIND_COMPLETED = "completed"
+HISTORY_KIND_POSTPONED = "postponed"
+HISTORY_KINDS = (HISTORY_KIND_COMPLETED, HISTORY_KIND_POSTPONED)
+
+# Undo (U4) and postpone (U5) bounds.
+UNDO_TTL_SECONDS = 60
+POSTPONE_MAX_DAYS = 365
+
+# Ideal window (U8): days after ``due_at`` during which a task stays "due"
+# instead of "overdue" (0 keeps the previous behaviour).
+GRACE_DAYS_RANGE = (0, 365)
+
 _DEFAULTS: dict[str, Any] = {
     "description": None,
     "trigger": None,
     "area_id": None,
     "due_at": None,
     "advance_notice_days": DEFAULT_ADVANCE_NOTICE_DAYS,
+    "grace_days": 0,
     "estimated_minutes": None,
     "effort": DEFAULT_EFFORT,
     "assignees": [],
     "concrete_risk": False,
+    "icon": None,
 }
 
 
@@ -157,6 +192,22 @@ def parse_datetime(value: Any, field: str = "due_at") -> datetime:
         raise ValueError(f"{field} is not a valid ISO 8601 date") from exc
     if parsed.tzinfo is None:
         raise ValueError(f"{field} must include a timezone")
+    return parsed.astimezone(UTC)
+
+
+def parse_until(value: Any, now: datetime) -> datetime:
+    """Parse a postpone ``until``: an ISO date or a timezone-aware datetime.
+
+    A date-only value is interpreted as midnight in the timezone of ``now``.
+    """
+    if not isinstance(value, str):
+        raise ValueError("until must be an ISO date or datetime")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("until is not a valid ISO date or datetime") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=now.tzinfo)
     return parsed.astimezone(UTC)
 
 
@@ -625,6 +676,15 @@ def _validate_notice(value: Any) -> int:
     return value
 
 
+def _validate_grace_days(value: Any) -> int:
+    if value is None:
+        return 0
+    low, high = GRACE_DAYS_RANGE
+    if not _is_int(value) or not low <= value <= high:
+        raise ValueError(f"grace_days must be an integer between {low} and {high}")
+    return value
+
+
 def _validate_estimated_minutes(value: Any) -> int | None:
     if value is None:
         return None
@@ -670,6 +730,65 @@ def _validate_concrete_risk(value: Any) -> bool:
     return value
 
 
+def _validate_icon(value: Any, field: str = "icon") -> str | None:
+    """Validate an optional display icon (``mdi:<name>``, at most 64 chars)."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field} must be a non-empty string or null")
+    if len(value) > ICON_MAX_LENGTH:
+        raise ValueError(f"{field} must be at most {ICON_MAX_LENGTH} characters")
+    if not ICON_PATTERN.fullmatch(value):
+        raise ValueError(f"{field} must look like mdi:<name>")
+    return value
+
+
+def _validate_color(value: Any, field: str = "color") -> str | None:
+    """Validate an optional ``#RRGGBB`` color and normalise it to uppercase."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string or null")
+    if not COLOR_PATTERN.fullmatch(value):
+        raise ValueError(f"{field} must be #RRGGBB")
+    return value.upper()
+
+
+def _validate_person_entity_id(value: Any, known: Collection[str] | None = None) -> str | None:
+    """Validate an optional ``person.*`` entity id, checked against ``known`` ids."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("person_entity_id must be a string or null")
+    if not value.startswith(PERSON_ENTITY_PREFIX):
+        raise ValueError("person_entity_id must be a person.* entity")
+    if not _ENTITY_ID_PATTERN.fullmatch(value):
+        raise ValueError("person_entity_id must be a valid domain.object entity id")
+    if known is not None and value not in known:
+        raise ValueError(f"person_entity_id {value} is not a known Home Assistant entity")
+    return value
+
+
+def _validate_member_name(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("member name must be a string")
+    name = value.strip()
+    if not name:
+        raise ValueError("member name must not be empty")
+    if len(name) > MEMBER_NAME_MAX_LENGTH:
+        raise ValueError(f"member name must be at most {MEMBER_NAME_MAX_LENGTH} characters")
+    return name
+
+
+def _check_member_name_unique(name: str, members: Iterable[dict[str, Any]], *, exclude_id: str | None = None) -> None:
+    folded = name.casefold()
+    for member in members:
+        if member.get("id") == exclude_id or member.get("archived"):
+            continue
+        if member.get("name") and member["name"].casefold() == folded:
+            raise ValueError("member name must be unique among active members")
+
+
 def _normalise_fields(
     candidate: dict[str, Any],
     provided: Collection[str],
@@ -701,12 +820,14 @@ def _normalise_fields(
         raise ValueError(f"entity_id {result['trigger']['entity_id']} is not a known Home Assistant entity")
     result["due_at"] = _validate_due_at(candidate.get("due_at"))
     result["advance_notice_days"] = _validate_notice(candidate.get("advance_notice_days"))
+    result["grace_days"] = _validate_grace_days(candidate.get("grace_days"))
     result["estimated_minutes"] = _validate_estimated_minutes(candidate.get("estimated_minutes"))
     result["effort"] = _validate_effort(candidate.get("effort"))
     result["assignees"] = _validate_assignees(
         candidate.get("assignees"), user_ids if "assignees" in provided else None
     )
     result["concrete_risk"] = _validate_concrete_risk(candidate.get("concrete_risk"))
+    result["icon"] = _validate_icon(candidate.get("icon"))
 
     kind = result["recurrence"]["type"]
     if result["trigger"] is not None and kind != RECURRENCE_TRIGGERED:
@@ -832,20 +953,32 @@ def validate_last_done_at(value: Any, now: datetime) -> datetime:
 
 
 def latest_completion(task: dict[str, Any]) -> str | None:
-    """Latest ``completed_at`` of the history, declared entries included."""
-    stamps = [entry["completed_at"] for entry in task.get("history") or [] if entry.get("completed_at")]
+    """Latest ``completed_at`` of the history, declared entries included.
+
+    ``postponed`` entries have no ``completed_at`` and are excluded.
+    """
+    stamps = [
+        entry["completed_at"]
+        for entry in task.get("history") or []
+        if entry.get("kind", HISTORY_KIND_COMPLETED) == HISTORY_KIND_COMPLETED and entry.get("completed_at")
+    ]
     if not stamps:
         return None
     return max(stamps, key=lambda stamp: parse_datetime(stamp, "completed_at"))
 
 
 def measured_history(task: dict[str, Any]) -> list[dict[str, Any]]:
-    """History entries actually recorded by the integration (declared ones excluded).
+    """Completion entries actually recorded by the integration.
 
-    Use this, never ``history``, for any actual-duration, workload or
-    per-person computation: declared entries have no duration and no user.
+    ``declared`` entries (no duration, no user) and ``postponed`` entries are
+    excluded. Use this, never ``history``, for any actual-duration, workload or
+    per-person computation.
     """
-    return [deepcopy(entry) for entry in task.get("history") or [] if not entry.get("declared")]
+    return [
+        deepcopy(entry)
+        for entry in task.get("history") or []
+        if entry.get("kind", HISTORY_KIND_COMPLETED) == HISTORY_KIND_COMPLETED and not entry.get("declared")
+    ]
 
 
 def declare_last_done(task: dict[str, Any], done_at: datetime, *, recompute_due: bool = True) -> dict[str, Any]:
@@ -858,7 +991,14 @@ def declare_last_done(task: dict[str, Any], done_at: datetime, *, recompute_due:
     updated = deepcopy(task)
     stamp = iso(done_at)
     history = updated.setdefault("history", [])
-    entry = {"completed_at": stamp, "actual_minutes": None, "user_id": None, "declared": True}
+    entry = {
+        "kind": HISTORY_KIND_COMPLETED,
+        "completed_at": stamp,
+        "actual_minutes": None,
+        "user_id": None,
+        "member_id": None,
+        "declared": True,
+    }
     if entry not in history:
         position = len(history)
         while position > 0 and parse_datetime(history[position - 1]["completed_at"], "completed_at") > done_at:
@@ -879,18 +1019,28 @@ def apply_completion(
     now: datetime,
     user_id: str | None,
     actual_minutes: Any = None,
+    member_id: str | None = None,
 ) -> dict[str, Any]:
     """Return a copy of ``task`` after one completion by ``user_id``."""
     _require_aware(now)
     minutes = validate_actual_minutes(actual_minutes)
     if user_id is not None and (not isinstance(user_id, str) or not user_id):
         raise ValueError("user_id must be a non-empty string or null")
+    if member_id is not None and (not isinstance(member_id, str) or not member_id):
+        raise ValueError("member_id must be a non-empty string or null")
     if task_status(task, now) == STATUS_DONE:
         raise ValueError("task is already done")
     updated = deepcopy(task)
     stamp = iso(now)
     updated["history"].append(
-        {"completed_at": stamp, "actual_minutes": minutes, "user_id": user_id, "declared": False}
+        {
+            "kind": HISTORY_KIND_COMPLETED,
+            "completed_at": stamp,
+            "actual_minutes": minutes,
+            "user_id": user_id,
+            "member_id": member_id,
+            "declared": False,
+        }
     )
     recurrence = updated["recurrence"]
     if recurrence["type"] == RECURRENCE_INTERVAL:
@@ -925,9 +1075,69 @@ def apply_trigger(task: dict[str, Any], *, now: datetime) -> dict[str, Any]:
     return updated
 
 
+def apply_postpone(
+    task: dict[str, Any],
+    *,
+    now: datetime,
+    until: Any,
+    member_id: str | None,
+    user_id: str | None,
+) -> dict[str, Any]:
+    """Return a copy of ``task`` postponed until ``until`` (U5).
+
+    ``until`` must be strictly after ``now`` and at most 365 days later. For a
+    ``weekly`` task it must not be later than the occurrence following the
+    current due date. A dormant ``triggered`` task or a ``once`` task without a
+    due date cannot be postponed. A ``postponed`` history entry is added and is
+    never counted as a completion.
+    """
+    _require_aware(now)
+    if user_id is not None and (not isinstance(user_id, str) or not user_id):
+        raise ValueError("user_id must be a non-empty string or null")
+    if member_id is not None and (not isinstance(member_id, str) or not member_id):
+        raise ValueError("member_id must be a non-empty string or null")
+    until_dt = parse_until(until, now)
+    if until_dt <= now:
+        raise ValueError("until must be strictly after now")
+    if until_dt > now + timedelta(days=POSTPONE_MAX_DAYS):
+        raise ValueError(f"until must be at most {POSTPONE_MAX_DAYS} days in the future")
+    kind = task["recurrence"]["type"]
+    if kind == RECURRENCE_TRIGGERED and task.get("due_at") is None:
+        raise ValueError("a dormant triggered task cannot be postponed")
+    if kind == RECURRENCE_ONCE and task.get("due_at") is None:
+        raise ValueError("a once task without a due date cannot be postponed")
+    if kind == RECURRENCE_WEEKLY:
+        current_due = parse_datetime(task["due_at"]).astimezone(now.tzinfo)
+        next_occurrence = next_weekly_occurrence(task["recurrence"], task["anchor"], current_due, strict=True)
+        if until_dt > next_occurrence:
+            raise ValueError("until must not be later than the next weekly occurrence")
+    updated = deepcopy(task)
+    from_due = updated.get("due_at")
+    updated["due_at"] = iso(until_dt)
+    updated["history"].append(
+        {
+            "kind": HISTORY_KIND_POSTPONED,
+            "at": iso(now),
+            "from_due": from_due,
+            "to_due": iso(until_dt),
+            "member_id": member_id,
+            "user_id": user_id,
+        }
+    )
+    updated["updated_at"] = iso(now)
+    return updated
+
+
 # --------------------------------------------------------------------------
 # Status, projection and ordering
 # --------------------------------------------------------------------------
+
+
+def late_at(task: dict[str, Any]) -> str | None:
+    """ISO timestamp of the end of the ideal window (``due_at + grace_days``)."""
+    if task.get("due_at") is None:
+        return None
+    return iso(parse_datetime(task["due_at"]) + timedelta(days=task.get("grace_days", 0)))
 
 
 def task_status(task: dict[str, Any], now: datetime) -> str:
@@ -938,21 +1148,26 @@ def task_status(task: dict[str, Any], now: datetime) -> str:
         return STATUS_DONE
     if task.get("due_at") is None:
         return STATUS_DORMANT if kind == RECURRENCE_TRIGGERED else STATUS_UNSCHEDULED
-    days_until = (_local_date(parse_datetime(task["due_at"]), now) - now.date()).days
-    if days_until < 0:
-        return STATUS_OVERDUE
+    due = parse_datetime(task["due_at"])
+    days_until = (_local_date(due, now) - now.date()).days
+    if days_until > 0:
+        if days_until <= task["advance_notice_days"]:
+            return STATUS_UPCOMING
+        return STATUS_SCHEDULED
     if days_until == 0:
         return STATUS_DUE_TODAY
-    if days_until <= task["advance_notice_days"]:
-        return STATUS_UPCOMING
-    return STATUS_SCHEDULED
+    # Past the due date: still "due" within the ideal window, then "overdue".
+    if now.date() <= _local_date(due + timedelta(days=task.get("grace_days", 0)), now):
+        return STATUS_DUE
+    return STATUS_OVERDUE
 
 
 def days_overdue(task: dict[str, Any], now: datetime) -> int:
-    """Whole calendar days a task is late (0 when not overdue)."""
+    """Whole calendar days a task is late, counted from the end of the ideal window."""
     if task.get("due_at") is None:
         return 0
-    return max(0, (now.date() - _local_date(parse_datetime(task["due_at"]), now)).days)
+    late = parse_datetime(task["due_at"]) + timedelta(days=task.get("grace_days", 0))
+    return max(0, (now.date() - _local_date(late, now)).days)
 
 
 def overdue_ratio(task: dict[str, Any], now: datetime) -> float:
@@ -960,30 +1175,66 @@ def overdue_ratio(task: dict[str, Any], now: datetime) -> float:
     return days_overdue(task, now) / recurrence_period_days(task["recurrence"])
 
 
+def display_icon(
+    task: dict[str, Any],
+    template: dict[str, Any] | None = None,
+    area_icons: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve the display icon of a task (U2).
+
+    Priority: the task's own ``icon``, then the linked template's ``icon``,
+    then the Home Assistant area icon, then ``mdi:broom``.
+    """
+    if task.get("icon"):
+        return task["icon"]
+    if template and template.get("icon"):
+        return template["icon"]
+    area_id = task.get("area_id")
+    if area_id and area_icons and area_icons.get(area_id):
+        return area_icons[area_id]
+    return DEFAULT_TASK_ICON
+
+
 def present(
     task: dict[str, Any],
     now: datetime,
     templates: Mapping[str, dict[str, Any]] | None = None,
+    area_icons: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Return the API projection of a stored task.
 
     ``templates`` maps catalog template ids to templates (retired included);
-    it is used to compute ``frequency_proposal``.
+    it is used to compute ``frequency_proposal`` and ``display_icon``.
+    ``area_icons`` maps ``area_id`` to the Home Assistant area icon.
     """
     item = deepcopy(task)
     item.setdefault("template_id", None)
     item.setdefault("template_revision_seen", None)
     item.setdefault("anchor", None)
     item.setdefault("trigger", None)
+    item.setdefault("icon", None)
+    item.setdefault("grace_days", 0)
     if task.get("recurrence", {}).get("type") == RECURRENCE_TRIGGERED:
         item["trigger_state"] = public_trigger_state(task.get("trigger_state"))
     else:
         item.pop("trigger_state", None)
-    item["history"] = [{"declared": False, **entry} for entry in item.get("history") or []]
+    history: list[dict[str, Any]] = []
+    for entry in item.get("history") or []:
+        projected = deepcopy(entry)
+        if projected.get("kind") == HISTORY_KIND_POSTPONED:
+            history.append(projected)
+        else:
+            projected.setdefault("kind", HISTORY_KIND_COMPLETED)
+            projected.setdefault("member_id", None)
+            projected.setdefault("declared", False)
+            history.append(projected)
+    item["history"] = history
     item["status"] = task_status(task, now)
     item["last_completed_at"] = latest_completion(task)
     template = (templates or {}).get(task.get("template_id") or "")
     item["frequency_proposal"] = frequency_proposal(task, template)
+    item["display_icon"] = display_icon(task, template, area_icons)
+    item["late_at"] = late_at(task)
     return item
 
 
@@ -1108,9 +1359,16 @@ def activate_template(
         "effort": defaults["effort"],
         "concrete_risk": defaults["concrete_risk"],
     }
-    for key in ("area_id", "assignees", "due_at", "trigger"):
+    for key in ("area_id", "assignees", "due_at", "trigger", "icon"):
         if key in item:
             payload[key] = item[key]
+    if "grace_days" in item:
+        payload["grace_days"] = item["grace_days"]
+    elif recurrence["type"] == RECURRENCE_INTERVAL:
+        frequency = template.get("frequency") or {}
+        max_days = frequency.get("max_days")
+        if _is_int(max_days):
+            payload["grace_days"] = max(0, max_days - recurrence["days"])
     if recurrence["type"] == RECURRENCE_INTERVAL and payload.get("due_at") is None:
         if last_done is not None:
             payload["due_at"] = iso(last_done + timedelta(days=recurrence["days"]))
@@ -1147,20 +1405,22 @@ def _due_key(item: dict[str, Any]) -> tuple[int, float]:
 def _computed_key(item: dict[str, Any], now: datetime) -> tuple:
     status = item["status"]
     title = item["title"].casefold()
-    if item["concrete_risk"] and status in (STATUS_OVERDUE, STATUS_DUE_TODAY):
+    if item["concrete_risk"] and status in (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_DUE):
         return (0, -overdue_ratio(item, now), (0, 0.0), title)
     if status == STATUS_OVERDUE:
         return (1, -overdue_ratio(item, now), (0, 0.0), title)
     if status == STATUS_DUE_TODAY:
         return (2, 0.0, (0, 0.0), title)
+    if status == STATUS_DUE:
+        return (3, 0.0, _due_key(item), title)
     estimated = item.get("estimated_minutes")
     if status == STATUS_UPCOMING and estimated is not None and estimated <= SHORT_TASK_MINUTES:
-        return (3, 0.0, _due_key(item), title)
+        return (4, 0.0, _due_key(item), title)
     if status == STATUS_DORMANT:
-        return (5, 0.0, (0, 0.0), title)
-    if status == STATUS_DONE:
         return (6, 0.0, (0, 0.0), title)
-    return (4, 0.0, _due_key(item), title)
+    if status == STATUS_DONE:
+        return (7, 0.0, (0, 0.0), title)
+    return (5, 0.0, _due_key(item), title)
 
 
 def sort_tasks(items: Iterable[dict[str, Any]], sort: str, now: datetime) -> list[dict[str, Any]]:
@@ -1183,6 +1443,7 @@ def list_tasks(
     status: str = "all",
     sort: str = SORT_COMPUTED,
     templates: Mapping[str, dict[str, Any]] | None = None,
+    area_icons: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Filter and order stored tasks for the list API.
 
@@ -1192,7 +1453,7 @@ def list_tasks(
     _require_aware(now)
     if status not in LIST_STATUSES:
         raise ValueError(f"status must be one of {', '.join(LIST_STATUSES)}")
-    items = [present(task, now, templates) for task in tasks]
+    items = [present(task, now, templates, area_icons) for task in tasks]
     if status == "all":
         items = [item for item in items if item["status"] != STATUS_DONE]
     else:
@@ -1204,8 +1465,8 @@ def list_tasks(
 # Due-tasks sensor projection
 # --------------------------------------------------------------------------
 
-DUE_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY)
-SUMMARY_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_UPCOMING)
+DUE_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_DUE)
+SUMMARY_STATUSES = (STATUS_OVERDUE, STATUS_DUE_TODAY, STATUS_DUE, STATUS_UPCOMING)
 SUMMARY_LIMIT = 3
 SUMMARY_FIELDS = ("id", "title", "status", "due_at", "area_id", "estimated_minutes", "concrete_risk")
 
@@ -1218,9 +1479,10 @@ def due_summary(
 ) -> dict[str, Any]:
     """Compute the due-tasks sensor from stored tasks.
 
-    ``count`` is the number of ``overdue`` and ``due_today`` tasks. ``tasks``
-    holds the first ``limit`` tasks of the computed order whose status is
-    ``overdue``, ``due_today`` or ``upcoming``, reduced to ``SUMMARY_FIELDS``.
+    ``count`` is the number of ``overdue``, ``due_today`` and ``due`` tasks.
+    ``tasks`` holds the first ``limit`` tasks of the computed order whose status
+    is ``overdue``, ``due_today``, ``due`` or ``upcoming``, reduced to
+    ``SUMMARY_FIELDS``.
     """
     items = list_tasks(tasks, now=now, status="all", sort=SORT_COMPUTED)
     count = sum(1 for item in items if item["status"] in DUE_STATUSES)
@@ -1229,6 +1491,205 @@ def due_summary(
         "count": count,
         "tasks": [{field: item.get(field) for field in SUMMARY_FIELDS} for item in selected],
     }
+
+
+# --------------------------------------------------------------------------
+# Household members (U1)
+# --------------------------------------------------------------------------
+
+
+def active_member_ids(members: Iterable[dict[str, Any]]) -> list[str]:
+    """Ids of the non-archived members."""
+    return [member["id"] for member in members if not member.get("archived")]
+
+
+def resolve_member_id(members: Iterable[dict[str, Any]], member_id: Any, *, required: bool = True) -> str | None:
+    """Resolve and validate a ``member_id`` for a completion or a postpone.
+
+    When ``required`` and at least one active member exists, ``member_id`` must
+    name an active member. When no member is active, ``None`` is accepted for
+    backwards compatibility. A provided ``member_id`` that does not name an
+    active member is always refused.
+    """
+    active = active_member_ids(members)
+    if member_id is None:
+        if required and active:
+            raise ValueError("member_id is required when household members exist")
+        return None
+    if not isinstance(member_id, str) or member_id not in active:
+        raise ValueError("member_id must be an active household member")
+    return member_id
+
+
+def build_member(
+    payload: dict[str, Any],
+    *,
+    member_id: str,
+    members: Iterable[dict[str, Any]] | None = None,
+    person_entity_ids: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Validate and build a new (active) household member."""
+    members = list(members or [])
+    if not isinstance(payload, dict):
+        raise ValueError("member must be an object")
+    unknown = set(payload) - {"name", "icon", "color", "person_entity_id"}
+    if unknown:
+        raise ValueError(f"member contains unsupported fields: {', '.join(sorted(unknown))}")
+    if "name" not in payload:
+        raise ValueError("member name is required")
+    if len(active_member_ids(members)) >= MEMBER_MAX_ACTIVE:
+        raise ValueError(f"at most {MEMBER_MAX_ACTIVE} active members are allowed")
+    name = _validate_member_name(payload["name"])
+    _check_member_name_unique(name, members)
+    return {
+        "id": member_id,
+        "name": name,
+        "icon": _validate_icon(payload.get("icon")),
+        "color": _validate_color(payload.get("color")),
+        "person_entity_id": _validate_person_entity_id(payload.get("person_entity_id"), person_entity_ids),
+        "archived": False,
+    }
+
+
+def apply_member_changes(
+    member: dict[str, Any],
+    changes: dict[str, Any],
+    *,
+    members: Iterable[dict[str, Any]] | None = None,
+    person_entity_ids: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Return a copy of ``member`` with validated changes applied (never ``archived``)."""
+    members = list(members or [])
+    if not isinstance(changes, dict):
+        raise ValueError("member changes must be an object")
+    unknown = set(changes) - {"name", "icon", "color", "person_entity_id"}
+    if unknown:
+        raise ValueError(f"member changes contain unsupported fields: {', '.join(sorted(unknown))}")
+    if not changes:
+        raise ValueError("member changes must contain at least one field")
+    updated = dict(member)
+    if "name" in changes:
+        name = _validate_member_name(changes["name"])
+        _check_member_name_unique(name, members, exclude_id=member.get("id"))
+        updated["name"] = name
+    if "icon" in changes:
+        updated["icon"] = _validate_icon(changes["icon"])
+    if "color" in changes:
+        updated["color"] = _validate_color(changes["color"])
+    if "person_entity_id" in changes:
+        updated["person_entity_id"] = _validate_person_entity_id(changes["person_entity_id"], person_entity_ids)
+    return updated
+
+
+def archive_member(member: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of ``member`` archived (never deleted)."""
+    updated = dict(member)
+    updated["archived"] = True
+    return updated
+
+
+def validate_stored_member(member: Any) -> None:
+    """Validate one member read from ``.storage``; raise ``ValueError`` on corruption (S2)."""
+    if not isinstance(member, dict) or not isinstance(member.get("id"), str):
+        raise ValueError("Stored member is invalid")
+    _validate_member_name(member.get("name"))
+    if member.get("icon") is not None:
+        _validate_icon(member.get("icon"))
+    if member.get("color") is not None:
+        _validate_color(member.get("color"))
+    if member.get("person_entity_id") is not None:
+        _validate_person_entity_id(member.get("person_entity_id"))
+    if not isinstance(member.get("archived", False), bool):
+        raise ValueError("Stored member archived flag is invalid")
+
+
+# --------------------------------------------------------------------------
+# Undo snapshots (U4)
+# --------------------------------------------------------------------------
+
+
+def make_undo_snapshot(
+    task_before: dict[str, Any],
+    task_after: dict[str, Any],
+    *,
+    token: str,
+    user_id: str | None,
+    last_member_id_before: str | None,
+    now: datetime,
+) -> dict[str, Any]:
+    """Build the in-memory snapshot used to undo one completion or postpone."""
+    _require_aware(now)
+    return {
+        "token": token,
+        "task_id": task_before["id"],
+        "task_before": deepcopy(task_before),
+        "updated_at": task_after.get("updated_at"),
+        "user_id": user_id,
+        "last_member_id_before": last_member_id_before,
+        "expires_at": iso(now + timedelta(seconds=UNDO_TTL_SECONDS)),
+    }
+
+
+def apply_undo(task: dict[str, Any], snapshot: dict[str, Any], *, now: datetime) -> dict[str, Any]:
+    """Restore the pre-action state of ``task`` from ``snapshot``.
+
+    Refused when the snapshot expired or the task changed since the action
+    (compared by ``updated_at``).
+    """
+    _require_aware(now)
+    expires_at = snapshot.get("expires_at")
+    if expires_at is not None and now > parse_datetime(expires_at, "undo expiry"):
+        raise ValueError("undo token has expired")
+    if task.get("updated_at") != snapshot.get("updated_at"):
+        raise ValueError("task changed since the action")
+    return deepcopy(snapshot["task_before"])
+
+
+class UndoRegistry:
+    """Pure in-memory registry of undo snapshots (no Home Assistant, no I/O).
+
+    Each token is single-use. Expired tokens are purged lazily on record and on
+    pop, so no blocking timer is needed (A11, A16).
+    """
+
+    def __init__(self) -> None:
+        self._snapshots: dict[str, dict[str, Any]] = {}
+
+    def record(self, snapshot: dict[str, Any]) -> None:
+        self._snapshots[snapshot["token"]] = snapshot
+
+    def author(self, token: str) -> str | None:
+        """Return the user who performed the action, or raise ``KeyError``."""
+        snapshot = self._snapshots.get(token)
+        if snapshot is None:
+            raise KeyError(token)
+        return snapshot["user_id"]
+
+    def purge_expired(self, now: datetime) -> None:
+        for token in list(self._snapshots):
+            snapshot = self._snapshots[token]
+            expires_at = snapshot.get("expires_at")
+            if expires_at is None:
+                continue
+            try:
+                if now > parse_datetime(expires_at, "undo expiry"):
+                    del self._snapshots[token]
+            except ValueError:
+                del self._snapshots[token]
+
+    def pop(self, token: str, *, now: datetime) -> dict[str, Any]:
+        """Remove and return the snapshot; a missing or expired token raises."""
+        self.purge_expired(now)
+        snapshot = self._snapshots.get(token)
+        if snapshot is None:
+            raise ValueError("undo token is unknown or already used")
+        del self._snapshots[token]
+        return snapshot
+
+
+def can_undo(snapshot: dict[str, Any], user_id: str | None, is_admin: bool) -> bool:
+    """Whether ``user_id`` may undo the action behind ``snapshot`` (S14)."""
+    return bool(is_admin) or snapshot.get("user_id") == user_id
 
 
 # --------------------------------------------------------------------------
@@ -1339,6 +1800,61 @@ def migrate_v4_to_v5(data: Any) -> dict[str, Any]:
     return {"tasks": tasks}
 
 
+def _migrate_grace_days(task: dict[str, Any], templates: Mapping[str, dict[str, Any]] | None) -> int:
+    """Default ``grace_days`` for a v5 task during the v6 migration (U8).
+
+    An ``interval`` task linked to a known template takes ``max(0, max_days -
+    days)`` (the width of its ideal window); anything else is 0.
+    """
+    recurrence = task.get("recurrence")
+    if not isinstance(recurrence, dict) or recurrence.get("type") != RECURRENCE_INTERVAL:
+        return 0
+    template_id = task.get("template_id")
+    template = (templates or {}).get(template_id) if template_id else None
+    if template is None:
+        return 0
+    frequency = template.get("frequency") or {}
+    max_days = frequency.get("max_days")
+    days = recurrence.get("days")
+    if _is_int(max_days) and _is_int(days):
+        return max(0, max_days - days)
+    return 0
+
+
+def migrate_v5_to_v6(data: Any, templates: Mapping[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Convert the whole v5 store payload to v6 (A12).
+
+    Version 6 adds household members, ``last_member_id``, the per-task ``icon``
+    and ``grace_days`` fields. Existing history entries become
+    ``kind: "completed"`` with ``member_id: null``. The top level gains
+    ``members: []`` and ``last_member_id: null``. ``templates`` is the loaded
+    catalog (``{template_id: template}``), used to backfill ``grace_days`` for
+    interval tasks; it is passed in so ``model.py`` never reads files (A2/A3).
+    """
+    if data is None:
+        return {"tasks": [], "members": [], "last_member_id": None}
+    if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
+        raise ValueError("Stored v5 maintenance data is invalid")
+    tasks: list[dict[str, Any]] = []
+    for task in data.get("tasks", []):
+        if not isinstance(task, dict):
+            raise ValueError("Stored v5 task is invalid")
+        migrated = deepcopy(task)
+        migrated.setdefault("icon", None)
+        migrated.setdefault("grace_days", _migrate_grace_days(task, templates))
+        history: list[dict[str, Any]] = []
+        for entry in migrated.get("history") or []:
+            if not isinstance(entry, dict):
+                raise ValueError("Stored v5 history entry is invalid")
+            tagged = deepcopy(entry)
+            tagged.setdefault("kind", HISTORY_KIND_COMPLETED)
+            tagged.setdefault("member_id", None)
+            history.append(tagged)
+        migrated["history"] = history
+        tasks.append(migrated)
+    return {"tasks": tasks, "members": [], "last_member_id": None}
+
+
 def validate_stored_task(task: Any) -> None:
     """Validate one task read from ``.storage``; raise ``ValueError`` on corruption.
 
@@ -1362,3 +1878,9 @@ def validate_stored_task(task: Any) -> None:
             raise ValueError("Stored task trigger state is invalid")
     if recurrence.get("type") == RECURRENCE_WEEKLY:
         _parse_anchor(task.get("anchor"))
+    if task.get("icon") is not None:
+        _validate_icon(task.get("icon"))
+    _validate_grace_days(task.get("grace_days", 0))
+    for entry in task.get("history") or []:
+        if not isinstance(entry, dict) or entry.get("kind") not in HISTORY_KINDS:
+            raise ValueError("Stored task history entry is invalid")

@@ -56,6 +56,8 @@ TRIGGER_TO_MAX_LENGTH = 64
 TRIGGER_POWER_RANGE = (0, 100000)
 TRIGGER_MINUTES_RANGE = (0, 240)
 _TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+ICON_PATTERN = re.compile(r"^mdi:[a-z0-9-]+$")
+ICON_MAX_LENGTH = 64
 
 _DOCUMENT_KEYS = {"schema_version", "language", "templates"}
 _TEMPLATE_KEYS = {
@@ -71,7 +73,7 @@ _TEMPLATE_KEYS = {
 }
 # Optional on ``triggered`` templates; not part of _TEMPLATE_KEYS so older
 # templates stay valid without rewriting every file.
-_OPTIONAL_TEMPLATE_KEYS = {"trigger_hint"}
+_OPTIONAL_TEMPLATE_KEYS = {"trigger_hint", "icon"}
 _DEFAULTS_KEYS = {
     "title",
     "description",
@@ -322,6 +324,12 @@ def validate_template(value: Any, where: str = "template") -> dict[str, Any]:
         if defaults["recurrence"]["type"] != "triggered":
             raise CatalogError(f"{where}: trigger_hint is allowed only on triggered templates")
         _validate_trigger_hint(hint, f"{where}: trigger_hint")
+    icon = template.get("icon")
+    if icon is not None:
+        if not isinstance(icon, str) or not icon or len(icon) > ICON_MAX_LENGTH:
+            raise CatalogError(f"{where}: icon must be a non-empty string of at most {ICON_MAX_LENGTH} characters")
+        if not ICON_PATTERN.fullmatch(icon):
+            raise CatalogError(f"{where}: icon must look like mdi:<name>")
     _validate_frequency(template["frequency"], defaults["recurrence"], f"{where}: frequency")
     _validate_recommendations(template["recommendations"], f"{where}: recommendations")
     _validate_sources(template["sources"], template, f"{where}: sources")
@@ -359,6 +367,7 @@ def _language_independent(template: dict[str, Any]) -> dict[str, Any]:
         "room_kinds": template["room_kinds"],
         "defaults": defaults,
         "trigger_hint": template.get("trigger_hint"),
+        "icon": template.get("icon"),
         "frequency": None if frequency is None else [frequency["min_days"], frequency["max_days"], frequency.get("basis", DEFAULT_FREQUENCY_BASIS)],
         "sources": [[source["url"], source["covers"]] for source in template["sources"]],
     }

@@ -115,7 +115,7 @@ class ActivationTest(unittest.TestCase):
         task = activate(last_done_at="2026-11-01T08:00:00+01:00")
         self.assertEqual(
             task["history"],
-            [{"completed_at": "2026-11-01T07:00:00+00:00", "actual_minutes": None, "user_id": None, "declared": True}],
+            [{"kind": "completed", "completed_at": "2026-11-01T07:00:00+00:00", "actual_minutes": None, "user_id": None, "member_id": None, "declared": True}],
         )
 
     def test_rejected_items(self) -> None:
@@ -210,7 +210,7 @@ class DeclaredHistoryTest(unittest.TestCase):
         task = model.apply_completion(task, now=NOW, user_id="u1", actual_minutes=12)
         measured = model.measured_history(task)
         self.assertEqual(len(task["history"]), 2)
-        self.assertEqual(measured, [{"completed_at": at(0), "actual_minutes": 12, "user_id": "u1", "declared": False}])
+        self.assertEqual(measured, [{"kind": "completed", "completed_at": at(0), "actual_minutes": 12, "user_id": "u1", "member_id": None, "declared": False}])
 
     def test_projection_exposes_declared_on_every_entry(self) -> None:
         legacy = self.interval_task()
