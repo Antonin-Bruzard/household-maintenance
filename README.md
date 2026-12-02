@@ -98,6 +98,7 @@ Tasks are stored locally with `homeassistant.helpers.storage.Store` under the ke
 | `due_at` | ISO 8601 string with timezone, or null | Stored in UTC. Required for `interval`; computed as the next occurrence for `weekly` when absent; optional for `once`; set only by triggering for `triggered`. |
 | `anchor` | ISO date (`YYYY-MM-DD`) or null | For `weekly` only: the Monday of the reference week, set automatically at creation or activation so `every_weeks > 1` stays stable. Null for every other type. |
 | `advance_notice_days` | integer ≥ 0 | Default 7. Width of the "upcoming" window. |
+| `grace_days` | integer 0–365 | Default 0. Ideal window after `due_at` during which the task is still `due` rather than `overdue`. Activated `interval` tasks default to `max(0, max_days - days)` of their template. |
 | `estimated_minutes` | integer 1–600 or null | Expected duration. Tasks of 10 minutes or less are surfaced earlier. |
 | `effort` | `low`, `medium`, `high` | Default `medium`. |
 | `assignees` | list of Home Assistant user ids | Default empty, meaning unassigned. Never filled automatically. Unknown ids are rejected. |
@@ -136,8 +137,9 @@ Statuses compare calendar days in the Home Assistant time zone.
 
 | Status | Meaning |
 |---|---|
-| `overdue` | Due on a day before today. |
+| `overdue` | Due before today, outside its ideal window. |
 | `due_today` | Due today (even if the time of day has passed). |
+| `due` | Past its due date but still inside its ideal window (`due_at + grace_days`). |
 | `upcoming` | Due within `advance_notice_days` days. |
 | `scheduled` | Due later than the notice window. |
 | `unscheduled` | A `once` task without a due date. |
@@ -148,12 +150,13 @@ Statuses compare calendar days in the Home Assistant time zone.
 
 `sort: "computed"` (the default) orders tasks as follows:
 
-1. Tasks with `concrete_risk` that are `overdue` or `due_today`.
-2. Other `overdue` tasks, most late first *relative to their frequency*: days late ÷ `days` for `interval` tasks, days late ÷ `7 × every_weeks ÷ len(weekdays)` for `weekly` tasks, days late ÷ 7 otherwise.
+1. Tasks with `concrete_risk` that are `overdue`, `due_today` or `due`.
+2. Other `overdue` tasks, most late first *relative to their frequency*: days late ÷ `days` for `interval` tasks, days late ÷ `7 × every_weeks ÷ len(weekdays)` for `weekly` tasks, days late ÷ 7 otherwise. Days late are counted from the end of the ideal window (`due_at + grace_days`).
 3. `due_today` tasks.
-4. Short `upcoming` tasks (`estimated_minutes` ≤ 10).
-5. Everything else by `due_at` ascending, tasks without a due date last.
-6. `dormant`, then `done` tasks.
+4. `due` tasks, oldest due date first.
+5. Short `upcoming` tasks (`estimated_minutes` ≤ 10).
+6. Everything else by `due_at` ascending, tasks without a due date last.
+7. `dormant`, then `done` tasks.
 
 Ties are broken by title (case-insensitive). `sort: "due"` orders by `due_at` only (no due date last, `done` at the end).
 
@@ -186,7 +189,7 @@ From version 4 to version 5:
 From version 5 to version 6:
 
 - the store gains `members: []` and `last_member_id: null`;
-- every task gets `icon: null`;
+- every task gets `icon: null` and `grace_days` (for an `interval` task linked to a known template, `max(0, max_days - days)`, else 0);
 - every existing history entry becomes `kind: "completed"` with `member_id: null`.
 
 ## Household members
@@ -240,7 +243,7 @@ An undo is refused when more than 60 seconds have passed, when the task changed 
 
 The account recorded in a completion's or postpone's history is always the authenticated user of the WebSocket connection; it cannot be supplied by the client. The `member_id` (which household member did the task) is supplied by the client but validated server-side against the active members.
 
-Editable fields are `title`, `description`, `area_id`, `recurrence`, `due_at`, `advance_notice_days`, `estimated_minutes`, `effort`, `assignees`, `concrete_risk` and `icon`. `template_id` and `template_revision_seen` are not editable.
+Editable fields are `title`, `description`, `area_id`, `recurrence`, `due_at`, `advance_notice_days`, `grace_days`, `estimated_minutes`, `effort`, `assignees`, `concrete_risk` and `icon`. `template_id` and `template_revision_seen` are not editable.
 
 Errors: `invalid_task` (invalid value, unknown area, user, member or entity, unsupported field inside `changes`, triggering a non-triggered task, completing a task that is already done, unknown or retired template, future `last_done_at`, no current frequency proposal, a `member_id` that does not name an active member, or an invalid `until`), `not_found` (unknown `task_id` or `member_id`), `unauthorized` (non-admin mutation, or a non-author non-admin `undo`), `not_loaded` (integration not configured), `invalid_format` (unknown command parameter, such as the removed `priority` on `create` or an unknown key in an activation item, or an `items` list that is empty or longer than 50).
 
@@ -413,8 +416,8 @@ Task ids are UUIDs. They are returned by the `household_maintenance/list` comman
 
 `sensor.household_maintenance_due` (icon `mdi:broom`) belongs to the **Household Maintenance** service device.
 
-- **State:** the number of tasks that are `overdue` or `due_today`.
-- **`tasks` attribute:** the first three tasks of the [computed order](#computed-order) whose status is `overdue`, `due_today` or `upcoming`, each reduced to `id`, `title`, `status`, `due_at`, `area_id`, `estimated_minutes` and `concrete_risk`.
+- **State:** the number of tasks that are `overdue`, `due_today` or `due`.
+- **`tasks` attribute:** the first three tasks of the [computed order](#computed-order) whose status is `overdue`, `due_today`, `due` or `upcoming`, each reduced to `id`, `title`, `status`, `due_at`, `area_id`, `estimated_minutes` and `concrete_risk`.
 - **Updates:** after every task change, at midnight in the Home Assistant time zone, and every 15 minutes, because statuses depend on the time.
 
 ### Example: washing machine finished → trigger a task
@@ -467,7 +470,7 @@ bash verify.sh
 
 `verify.sh` runs the unit tests, checks repository structure and Python/JavaScript syntax, and runs the legacy prototype regression tests. The unit tests need no Home Assistant:
 
-- `tests/test_model_v2.py`, `tests/test_model_catalog.py`, `tests/test_model_weekly.py`, `tests/test_members.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals, the v1 → v2 → v3 → v4 migrations, household members, `member_id`, the 60-second undo, `postpone` and `display_icon`;
+- `tests/test_model_v2.py`, `tests/test_model_catalog.py`, `tests/test_model_weekly.py`, `tests/test_members.py`, `tests/test_grace.py` and `tests/test_sensor_projection.py` test the task model and due-sensor projection in `model.py`, including activation due dates, declared completions, frequency proposals, the v1 → v2 → v3 → v4 migrations, household members, `member_id`, the 60-second undo, `postpone`, `display_icon` and the `grace_days` ideal window;
 - `tests/test_catalog.py` tests the catalog loader in `catalog.py` against the fixtures in `tests/fixtures/catalog/`: every schema rule, fr/en consistency, `ids.lock`, language choice, and the empty catalog when the files are absent or invalid;
 - `tests/test_catalog_files.py` validates the shipped `catalog/*.json` files when they exist and checks that every id of `ids.lock` is present in both languages.
 

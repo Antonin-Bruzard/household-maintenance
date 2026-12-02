@@ -56,6 +56,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 - **S17** : `model.py` refuse en `ValueError` (donc `invalid_task` côté client et `ServiceValidationError` côté action) toute valeur hors de ces bornes :
   - intervalle `recurrence.days` et `recurrence_days` d'activation : entier de 1 à 3650 jours ;
   - `advance_notice_days` : entier de 0 à 365 ;
+  - `grace_days` (fourchette idéale, U8) : entier de 0 à 365 ;
   - `due_at` et `last_done_at` : année de 2000 à 2100, après conversion en UTC ;
   - `weekly.weekdays` : liste de 1 à 7 entiers distincts de 0 à 6 (0 = lundi … 6 = dimanche) ;
   - `weekly.every_weeks` : entier de 1 à 4 ;
@@ -73,7 +74,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
   - icône de tâche (`icon`) : même borne que l'icône de membre ; icône de catalogue : même forme, valeur identique en fr et en en.
   - report (`postpone.until`) : strictement après maintenant et au plus 365 jours plus tard ; pour une tâche `weekly`, au plus à l'occurrence suivant l'échéance actuelle.
   Les abonnements et minuteries créés pour un déclencheur sont annulés au déchargement (A16). Une entité `unavailable`/`unknown` fige l'état sans déclencher ni annuler : aucune donnée n'est interprétée tant qu'une valeur valide ne revient pas (E2).
-  (Décision du 2026-12-01, complétée le 2026-12-02 pour `weekly`, `sidebar_title` et le déclencheur d'entité, et le 2026-12-02 pour les membres, les icônes et le report.)
+  (Décision du 2026-12-01, complétée le 2026-12-02 pour `weekly`, `sidebar_title` et le déclencheur d'entité, et le 2026-12-02 pour les membres, les icônes, le report et `grace_days`.)
 - **S18** : l'historique **stocké** d'une tâche est plafonné (décision du 2026-12-01). Valeur proposée par l'audit : **N = 100** entrées. À chaque ajout (complétion ou date déclarée), les entrées les plus anciennes par `completed_at` sont supprimées au-delà de N, déclarées comprises. L'entrée la plus récente reste, donc `last_completed_at` ne change pas ; cette valeur peut être une date déclarée (`model.py:370-375`, `model.py:510`). Ce plafond est par tâche ; le nombre total de tâches relève de S29. Choix de N : 100 entrées couvrent environ 3 mois pour une tâche quotidienne, 2 ans pour une tâche hebdomadaire et 8 ans pour une tâche mensuelle, pour environ 13 Ko par tâche dans `.storage` et dans chaque réponse `list`. (Décision du 2026-12-01 pour le principe du plafond ; la valeur N reste une proposition.)
 - **S29** : le nombre de tâches stockées est borné à 1000, pour que `list` et la réécriture complète de `.storage` restent rapides. (Décision du 2026-12-01.)
 - **S19** : les données stockées et le catalogue sont traités comme non fiables à l'affichage (voir S20), même s'ils viennent d'un administrateur.
