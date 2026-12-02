@@ -17,12 +17,13 @@ Requires **Home Assistant 2024.12.0** or newer.
 
 In the panel, every user can:
 
-- see the tasks in the computed order (see [Computed order](#computed-order)) or sorted by due date;
+- see the tasks in the computed order (see [Computed order](#computed-order)) or sorted by due date, each with its display icon;
 - search by title and filter by status and by area;
-- open a task's details, including its completion history;
-- mark any task as done (**Fait**), optionally with the actual duration in minutes.
+- open a task's details, including its completion history with the household member and the postponements;
+- mark any task as done (**Fait**), optionally choosing the household member and the actual duration in minutes, and undo it within 60 seconds;
+- postpone a dated task (**Reporter**), and undo the postponement within 60 seconds.
 
-Only administrators see the controls to create, edit, delete and trigger tasks; they are not shown to other users (see [Permissions](#permissions)). The task form covers every field of the [data model](#data-model): title, description, area, recurrence, due date, advance notice, estimated duration, effort, assignees, concrete risk and, when editing, a "last time done" date recorded as a [declared completion](#declared-completions). Assignees are picked from the Home Assistant users; leaving none selected keeps the task unassigned. Assignee names are shown when they are known, and no per-person lateness statistics are displayed.
+Only administrators see the controls to create, edit, delete and trigger tasks; they are not shown to other users (see [Permissions](#permissions)). The task form covers every field of the [data model](#data-model): title, description, area, recurrence, due date, advance notice, ideal window, estimated duration, effort, assignees, concrete risk and display icon and, when editing, a "last time done" date recorded as a [declared completion](#declared-completions). Assignees are picked from the Home Assistant users; leaving none selected keeps the task unassigned. Assignee names are shown when they are known, and no per-person lateness statistics are displayed. A third **Membres** tab, shown to administrators only, manages the [household members](#household-members) (create, edit, archive).
 
 A task activated from the [catalog](#task-catalog) shows a **Recommendations** block in its details, visible to every user, with the template's current "why", steps, materials and precautions, even when the template is retired. When the template's recommended frequency has changed, administrators also see a banner offering to adopt or ignore the new interval (see [Frequency proposals](#frequency-proposals)).
 
@@ -74,12 +75,12 @@ areas:
 |---|---|---|
 | `limit` | `3` | Number of tasks shown, an integer from 1 to 20, applied after the status and area filters. Any other value is rejected with a configuration error. |
 | `title` | `Maintenance` | Card header text. `""` hides the whole header, task count included. |
-| `statuses` | `[overdue, due_today, upcoming]` | Statuses to show: a non-empty list taken from `overdue`, `due_today` and `upcoming`. Any other value is rejected with a configuration error. |
+| `statuses` | `[overdue, due_today, due, upcoming]` | Statuses to show: a non-empty list taken from `overdue`, `due_today`, `due` and `upcoming`. Any other value is rejected with a configuration error. |
 | `areas` | `[]` | Home Assistant `area_id`s to show. An empty list shows every task, including tasks without an area; otherwise only tasks of these areas are shown. An area deleted from Home Assistant is ignored without an error. |
 
 Existing configurations with only `type` and `limit` keep working with the defaults above.
 
-The card, its visual editor and the card picker entry are bilingual, like the panel: French or English from the Home Assistant language. The card shows the first `limit` tasks of the computed order that match the filters, each with its title, status, area and estimated duration. The count in the header (« N à surveiller ») counts the tasks that match the filters, before `limit`. Every task has a **Fait** button that any user can press. The small minutes field next to it is optional: type the actual duration (1 to 1440 minutes) before pressing **Fait** (or press Enter in the field), or leave it empty to complete the task without a duration. The link at the bottom opens the panel (`/household-maintenance`).
+The card, its visual editor and the card picker entry are bilingual, like the panel: French or English from the Home Assistant language. The card shows the first `limit` tasks of the computed order that match the filters, each with its display icon, title, status, area and estimated duration. The count in the header (« N à surveiller ») counts the tasks that match the filters, before `limit`. Every task has a **Fait** button that any user can press: it opens the same popup as the panel (household member and actual duration), and the result can be undone within 60 seconds. A dated task also has a **Reporter** button. The link at the bottom opens the panel (`/household-maintenance`).
 
 The card is a summary only: creating, editing, deleting and sorting tasks happen in the panel.
 
