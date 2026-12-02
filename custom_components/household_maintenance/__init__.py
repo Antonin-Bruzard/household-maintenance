@@ -142,15 +142,26 @@ def _send_exception(connection: websocket_api.ActiveConnection, msg: dict, exc: 
 
 
 async def _known_references(hass: HomeAssistant) -> dict[str, set[str]]:
-    """Ids that ``area_id``, ``assignees``, an entity trigger or a member may reference."""
+    """Ids that ``area_id``, ``assignees`` and an entity trigger may reference.
+
+    These are exactly the keyword arguments accepted by ``async_create``,
+    ``async_update`` and ``async_activate``. Person entity ids are not part of
+    this dict: member operations resolve them separately (see
+    ``_person_entity_ids``) so a call never receives a keyword it does not
+    accept.
+    """
     areas = {area.id for area in ar.async_get(hass).async_list_areas()}
     users = {user.id for user in await hass.auth.async_get_users() if user.is_active and not user.system_generated}
     return {
         "area_ids": areas,
         "user_ids": users,
         "entity_ids": set(hass.states.async_entity_ids()),
-        "person_entity_ids": set(hass.states.async_entity_ids("person")),
     }
+
+
+def _person_entity_ids(hass: HomeAssistant) -> set[str]:
+    """Ids of the existing ``person.*`` entities, for member validation."""
+    return set(hass.states.async_entity_ids("person"))
 
 
 @websocket_api.websocket_command(_SUBSCRIBE_SCHEMA)
@@ -396,13 +407,11 @@ async def _async_apply(
     elif operation == "undo":
         result = await store.async_undo(data["undo_token"])
     elif operation == "member_create":
-        refs = await _known_references(hass)
         payload = {key: value for key, value in data.items() if key not in ("id", "type")}
-        result = await store.async_create_member(payload, person_entity_ids=refs["person_entity_ids"])
+        result = await store.async_create_member(payload, person_entity_ids=_person_entity_ids(hass))
     elif operation == "member_update":
-        refs = await _known_references(hass)
         result = await store.async_update_member(
-            data["member_id"], data["changes"], person_entity_ids=refs["person_entity_ids"]
+            data["member_id"], data["changes"], person_entity_ids=_person_entity_ids(hass)
         )
     elif operation == "member_archive":
         result = await store.async_archive_member(data["member_id"])
