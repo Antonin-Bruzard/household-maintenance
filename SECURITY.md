@@ -62,8 +62,9 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
   - `weekly.time` : `HH:MM` sur 24 heures ;
   - `weekly.anchor` : date ISO dont l'année est de 2000 à 2100 ;
   - `title` : 1 à 200 caractères après `strip()` ;
-  - `description` : au plus 4000 caractères après `strip()`, ou null.
-  (Décision du 2026-12-01, complétée le 2026-12-02 pour `weekly`.)
+  - `description` : au plus 4000 caractères après `strip()`, ou null ;
+  - `sidebar_title` (nom de l'entrée du menu latéral, option) : 1 à 40 caractères après `strip()`.
+  (Décision du 2026-12-01, complétée le 2026-12-02 pour `weekly` et `sidebar_title`.)
 - **S18** : l'historique **stocké** d'une tâche est plafonné (décision du 2026-12-01). Valeur proposée par l'audit : **N = 100** entrées. À chaque ajout (complétion ou date déclarée), les entrées les plus anciennes par `completed_at` sont supprimées au-delà de N, déclarées comprises. L'entrée la plus récente reste, donc `last_completed_at` ne change pas ; cette valeur peut être une date déclarée (`model.py:370-375`, `model.py:510`). Ce plafond est par tâche ; le nombre total de tâches relève de S29. Choix de N : 100 entrées couvrent environ 3 mois pour une tâche quotidienne, 2 ans pour une tâche hebdomadaire et 8 ans pour une tâche mensuelle, pour environ 13 Ko par tâche dans `.storage` et dans chaque réponse `list`. (Décision du 2026-12-01 pour le principe du plafond ; la valeur N reste une proposition.)
 - **S29** : le nombre de tâches stockées est borné à 1000, pour que `list` et la réécriture complète de `.storage` restent rapides. (Décision du 2026-12-01.)
 - **S19** : les données stockées et le catalogue sont traités comme non fiables à l'affichage (voir S20), même s'ils viennent d'un administrateur.

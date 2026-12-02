@@ -34,6 +34,10 @@ invalid item creates nothing, that non-admin users cannot activate, the
 restart. Finally it writes a version 2 store into the running container,
 restarts it and checks the v2 -> v4 migration.
 
+It also opens the integration options flow and customises the sidebar panel
+name and icon, checks that the panel changes without a restart, refuses an
+empty title, and confirms both options survive a restart.
+
 It deliberately prints no bearer token. All credentials are throwaway CI
 values.
 """
@@ -61,6 +65,9 @@ CONFIG_DIR = Path(os.environ.get("HA_CONFIG", ".ha-config"))
 CONTAINER = os.environ.get("HA_CONTAINER", "household-maintenance-ci")
 STORE_FILE = CONFIG_DIR / ".storage" / "household_maintenance.tasks"
 DOMAIN = "household_maintenance"
+PANEL_PATH = "household-maintenance"
+SIDEBAR_TITLE = "Tâches maison"
+SIDEBAR_ICON = "mdi:hammer"
 STORAGE_VERSION = 4
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_CATALOG = REPO_ROOT / "tests" / "fixtures" / "catalog"
@@ -1061,6 +1068,57 @@ def assert_v3_migration(token: str) -> None:
     print(f"Version 3 store was migrated to version {STORAGE_VERSION} on load.")
 
 
+def wait_for_panel(ws: HomeAssistantWebSocket, title: str, icon: str, timeout: float = 15) -> None:
+    """Wait until the sidebar panel reflects the given title and icon."""
+    deadline = time.monotonic() + timeout
+    panels: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        panels = ws.call({"type": "get_panels"})
+        panel = panels.get(PANEL_PATH)
+        if panel and panel.get("title") == title and panel.get("icon") == icon:
+            return
+        time.sleep(0.5)
+    fail(f"Sidebar panel {PANEL_PATH} did not update to title={title!r} icon={icon!r}: {panels}")
+
+
+def exercise_sidebar_options(token: str, admin: HomeAssistantWebSocket) -> None:
+    """Customise the sidebar name and icon through the options flow."""
+    entries = request_json("/api/config/config_entries/entry", None, token)
+    entry_id = next((entry.get("entry_id") for entry in entries if entry.get("domain") == DOMAIN), None)
+    if not isinstance(entry_id, str):
+        fail(f"Could not find the {DOMAIN} config entry: {entries}")
+
+    flow = request_json(
+        "/api/config/config_entries/options/flow",
+        {"handler": entry_id, "show_advanced_options": False},
+        token,
+    )
+    if flow.get("type") != "form":
+        fail(f"Options flow did not open a form: {flow}")
+    flow_id = flow.get("flow_id")
+    if not isinstance(flow_id, str):
+        fail(f"Options flow did not return a flow id: {flow}")
+
+    rejected = request_json(
+        f"/api/config/config_entries/options/flow/{flow_id}",
+        {"sidebar_title": "   ", "sidebar_icon": SIDEBAR_ICON},
+        token,
+    )
+    if rejected.get("type") != "form" or rejected.get("errors", {}).get("sidebar_title") != "invalid_title":
+        fail(f"An empty sidebar title was not refused with a translated error: {rejected}")
+
+    submitted = request_json(
+        f"/api/config/config_entries/options/flow/{flow_id}",
+        {"sidebar_title": SIDEBAR_TITLE, "sidebar_icon": SIDEBAR_ICON},
+        token,
+    )
+    if submitted.get("type") != "create_entry":
+        fail(f"Options flow did not save the sidebar options: {submitted}")
+
+    wait_for_panel(admin, SIDEBAR_TITLE, SIDEBAR_ICON)
+    print("Sidebar name and icon are customised from the options flow and applied without a restart.")
+
+
 def exercise_runtime(token: str) -> None:
     admin = HomeAssistantWebSocket(token)
     try:
@@ -1075,6 +1133,7 @@ def exercise_runtime(token: str) -> None:
         member_id, member_token = create_member(admin)
         ids = exercise_admin_contract(admin, member_id, area_id)
         catalog_ids = exercise_catalog(admin, member_token, area_id)
+        exercise_sidebar_options(token, admin)
     finally:
         admin.close()
 
@@ -1129,6 +1188,10 @@ def exercise_runtime(token: str) -> None:
         persisted.call({"type": f"{DOMAIN}/delete", "task_id": ids["interval"]})
         if any(task.get("id") == ids["interval"] for task in list_tasks(persisted)):
             fail("Delete did not remove the task")
+
+        panel = persisted.call({"type": "get_panels"}).get(PANEL_PATH)
+        if not panel or panel.get("title") != SIDEBAR_TITLE or panel.get("icon") != SIDEBAR_ICON:
+            fail(f"Sidebar name and icon did not survive restart: {panel}")
     finally:
         persisted.close()
     print("Tasks, history and catalog links survived restart; delete operation also succeeded.")

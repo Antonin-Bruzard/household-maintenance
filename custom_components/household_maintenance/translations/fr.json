@@ -10,6 +10,21 @@
       "already_configured": "Household Maintenance est déjà configuré."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Entrée du menu latéral",
+        "description": "Modifiez le nom et l'icône de l'entrée Maintenance dans le menu latéral de Home Assistant. Le changement s'applique immédiatement et persiste après un redémarrage.",
+        "data": {
+          "sidebar_title": "Nom",
+          "sidebar_icon": "Icône"
+        }
+      }
+    },
+    "error": {
+      "invalid_title": "Le nom doit faire de 1 à 40 caractères après suppression des espaces au début et à la fin."
+    }
+  },
   "entity": {
     "sensor": {
       "due": {

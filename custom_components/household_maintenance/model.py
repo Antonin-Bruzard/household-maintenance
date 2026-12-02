@@ -105,6 +105,9 @@ ACTIVATION_FIELDS = frozenset(
 )
 MAX_ACTIVATION_ITEMS = 50
 
+# Sidebar panel name: non-empty after stripping, at most 40 characters (S17).
+SIDEBAR_TITLE_MAX_LENGTH = 40
+
 _DEFAULTS: dict[str, Any] = {
     "description": None,
     "area_id": None,
@@ -264,6 +267,23 @@ def _validate_title(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("title is required")
     return value.strip()
+
+
+def validate_sidebar_title(value: Any) -> str:
+    """Return a trimmed sidebar title, or raise ``ValueError`` when invalid.
+
+    Pure so the options flow and its unit tests share one rule: the title must
+    be a string, non-empty after stripping surrounding whitespace, and at most
+    ``SIDEBAR_TITLE_MAX_LENGTH`` characters (S17).
+    """
+    if not isinstance(value, str):
+        raise ValueError("sidebar title must be a string")
+    title = value.strip()
+    if not title:
+        raise ValueError("sidebar title must not be empty")
+    if len(title) > SIDEBAR_TITLE_MAX_LENGTH:
+        raise ValueError(f"sidebar title must be at most {SIDEBAR_TITLE_MAX_LENGTH} characters")
+    return title
 
 
 def _validate_description(value: Any) -> str | None:
