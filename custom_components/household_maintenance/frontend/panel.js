@@ -18,6 +18,7 @@ const ALL_AREAS = "__all__";
 const NO_AREA = "__none__";
 const ACTUAL_MINUTES = [1, 1440];
 const ESTIMATED_MINUTES = [1, 600];
+const MAX_ACTIVATION_ITEMS = 50;
 
 const STATUS_VALUES = ["all", "overdue", "due_today", "upcoming", "scheduled", "unscheduled", "dormant", "done"];
 const SORT_VALUES = ["computed", "due"];
@@ -231,8 +232,11 @@ const I18N = {
     "activate.titleLabel": "Titre",
     "activate.estimated": "Durée estimée (min)",
     "activate.assignees": "Responsables",
-    "activate.submit": "Activer",
-    "activate.alreadyActive": "Déjà actif dans {area}.",
+    "activate.areaHint": "Aucune case cochée : tâche sans zone.",
+    "activate.alreadyActiveAreas": "Déjà actif dans {areas}.",
+    "activate.createOne": "Créer une tâche",
+    "activate.createMany": "Créer {n} tâches",
+    "activate.tooMany": "{total} tâches, le maximum est {max} par activation.",
     "activate.success": "« {title} » activée.",
     "activate.failure": "Activation refusée : aucune tâche créée.",
 
@@ -243,7 +247,6 @@ const I18N = {
     "group.headingLastDone": "Dernière fois faite",
     "group.headingFrequency": "Fréquence",
     "group.frequencyRange": "{min}-{max} j",
-    "group.submit": "Activer",
     "group.success": "{n} tâches créées.",
 
     "proposal.banner": "La fréquence conseillée est passée à {recommended} jours (actuellement {current}).",
@@ -467,8 +470,11 @@ const I18N = {
     "activate.titleLabel": "Title",
     "activate.estimated": "Estimated duration (min)",
     "activate.assignees": "Assignees",
-    "activate.submit": "Activate",
-    "activate.alreadyActive": "Already active in {area}.",
+    "activate.areaHint": "Check none to create the task without an area.",
+    "activate.alreadyActiveAreas": "Already active in {areas}.",
+    "activate.createOne": "Create one task",
+    "activate.createMany": "Create {n} tasks",
+    "activate.tooMany": "{total} tasks, the maximum is {max} per activation.",
     "activate.success": "“{title}” activated.",
     "activate.failure": "Activation refused: no task was created.",
 
@@ -479,7 +485,6 @@ const I18N = {
     "group.headingLastDone": "Last time done",
     "group.headingFrequency": "Frequency",
     "group.frequencyRange": "{min}-{max} days",
-    "group.submit": "Activate",
     "group.success": "{n} tasks created.",
 
     "proposal.banner": "The recommended frequency is now {recommended} days (currently {current}).",
@@ -627,7 +632,10 @@ function weekdayName(hass, index, style = "long") {
 }
 
 function weekdaysText(hass, weekdays) {
-  const names = weekdays.map((day) => weekdayName(hass, day));
+  return namesList(hass, weekdays.map((day) => weekdayName(hass, day)));
+}
+
+function namesList(hass, names) {
   if (names.length === 1) return names[0];
   try {
     return new Intl.ListFormat(language(hass), { style: "long", type: "conjunction" }).format(names);
@@ -792,6 +800,8 @@ const STYLE = `
   fieldset { border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); border-radius: 8px; margin: 0; padding: 10px 12px; }
   legend { padding: 0 4px; font-size: 13px; color: var(--secondary-text-color, #616161); }
   .check { display: flex; gap: 10px; align-items: center; min-height: 36px; }
+  .area-checkboxes { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: flex-start; }
+  .area-checkboxes .warning-inline { flex-basis: 100%; }
   .hint { margin: 0; font-size: 13px; color: var(--secondary-text-color, #616161); }
   .form-error { margin: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--error-color, #db4437); background: rgba(219, 68, 55, 0.12); }
   .form-error:empty { display: none; }
@@ -1930,35 +1940,40 @@ class HouseholdMaintenancePanel extends HTMLElement {
     );
   }
 
-  _activeAreaWarning(template, areaId) {
-    if (!areaId) return "";
-    const active = (template.active || []).some((a) => a.area_id === areaId);
-    if (!active) return "";
-    return this._t("activate.alreadyActive", { area: this._areaName(areaId) || areaId });
-  }
-
-  _activationAreaSelect(template, name) {
+  _areaCheckboxes() {
     const areas = this._areas();
-    return h(
-      "select",
-      { name },
-      h("option", { value: "", text: this._t("filter.noArea") }),
-      areas.map((a) => h("option", { value: a.id, text: a.name })),
-    );
+    const boxes = [];
+    const labels = [];
+    for (const area of areas) {
+      const box = h("input", { type: "checkbox", name: "areas", value: area.id });
+      boxes.push(box);
+      labels.push(h("label", { class: "check" }, box, area.name));
+    }
+    return { boxes, labels };
   }
 
-  _activationPayload(template, values) {
-    const item = { template_id: template.id };
-    if (values.area) item.area_id = values.area;
-    if (values.due) item.due_at = fromLocalInput(values.due);
-    if (values.lastDone) item.last_done_at = fromLocalInput(values.lastDone);
+  _alreadyActiveNames(template, areaIds) {
+    const active = new Set((template.active || []).map((a) => a.area_id));
+    return areaIds.filter((id) => active.has(id)).map((id) => this._areaName(id) || id);
+  }
+
+  _activationItems(template, values) {
+    const areas = values.areas || [];
+    const base = { template_id: template.id };
+    if (values.due) base.due_at = fromLocalInput(values.due);
+    if (values.lastDone) base.last_done_at = fromLocalInput(values.lastDone);
     const type = template.defaults.recurrence.type;
-    if (type === "interval" && values.freq !== null && values.freq !== undefined) item.recurrence_days = values.freq;
-    if (type === "weekly" && values.recurrence) item.recurrence = values.recurrence;
-    if (values.title !== undefined) item.title = values.title;
-    if (values.estimated !== undefined) item.estimated_minutes = values.estimated;
-    if (values.assignees !== undefined) item.assignees = values.assignees;
-    return item;
+    if (type === "interval" && values.freq !== null && values.freq !== undefined) base.recurrence_days = values.freq;
+    if (type === "weekly" && values.recurrence) base.recurrence = values.recurrence;
+    if (values.title !== undefined) base.title = values.title;
+    if (values.estimated !== undefined) base.estimated_minutes = values.estimated;
+    if (values.assignees !== undefined) base.assignees = values.assignees;
+    if (!areas.length) return [base];
+    return areas.map((areaId) => ({ ...base, area_id: areaId }));
+  }
+
+  _checkedAreas(boxes) {
+    return boxes.filter((box) => box.checked).map((box) => box.value);
   }
 
   _weeklyRecurrence(boxes, everyWeeksValue, timeValue) {
@@ -1978,7 +1993,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const field = (label, control, hint) => labelled(`hm-a-${control.name}`, label, control, hint);
 
     const title = h("input", { name: "title", value: defaults.title });
-    const area = this._activationAreaSelect(template, "area_id");
+    const areaBoxes = this._areaCheckboxes();
+    const areaFieldset = h("fieldset", {}, h("legend", { text: this._t("activate.area") }), areaBoxes.labels);
     const warning = h("p", { class: "warning-inline" });
     const due = h("input", { name: "due_at", type: "datetime-local", value: "" });
     const lastDone = h("input", { name: "last_done_at", type: "datetime-local", value: "" });
@@ -2023,11 +2039,17 @@ class HouseholdMaintenancePanel extends HTMLElement {
     );
 
     const error = h("p", { class: "form-error", role: "alert" });
-    const submit = h("button", { type: "submit", class: "primary", text: this._t("activate.submit") });
+    const submit = h("button", { type: "submit", class: "primary" });
 
-    area.addEventListener("change", () => {
-      warning.textContent = this._activeAreaWarning(template, area.value);
-    });
+    const refreshArea = () => {
+      const selected = this._checkedAreas(areaBoxes.boxes);
+      const count = selected.length || 1;
+      submit.textContent = count === 1 ? this._t("activate.createOne") : this._t("activate.createMany", { n: count });
+      const dup = this._alreadyActiveNames(template, selected);
+      warning.textContent = dup.length ? this._t("activate.alreadyActiveAreas", { areas: namesList(this._hass, dup) }) : "";
+    };
+    areaBoxes.boxes.forEach((box) => box.addEventListener("change", refreshArea));
+    refreshArea();
 
     const form = h(
       "form",
@@ -2056,8 +2078,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
             error.textContent = this._t("form.estimatedError", { min: ESTIMATED_MINUTES[0], max: ESTIMATED_MINUTES[1] });
             return;
           }
-          const item = this._activationPayload(template, {
-            area: area.value,
+          const items = this._activationItems(template, {
+            areas: this._checkedAreas(areaBoxes.boxes),
             due: due.value,
             lastDone: lastDone.value,
             freq: type === "interval" ? freqParsed.value : null,
@@ -2066,10 +2088,14 @@ class HouseholdMaintenancePanel extends HTMLElement {
             estimated: estimatedParsed.value,
             assignees: userBoxes.filter(({ box }) => box.checked).map(({ user }) => user.id),
           });
+          if (items.length > MAX_ACTIVATION_ITEMS) {
+            error.textContent = this._t("activate.tooMany", { total: items.length, max: MAX_ACTIVATION_ITEMS });
+            return;
+          }
           submit.disabled = true;
           const outcome = await this._call(
-            { type: "household_maintenance/activate", items: [item], language: this._hass.locale ? this._hass.locale.language : undefined },
-            this._t("activate.success", { title: item.title || defaults.title }),
+            { type: "household_maintenance/activate", items, language: this._hass.locale ? this._hass.locale.language : undefined },
+            this._t("activate.success", { title: title.value.trim() || defaults.title }),
           );
           submit.disabled = false;
           if (outcome.ok) {
@@ -2081,7 +2107,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
       },
       h("h2", { id: "hm-form-title", text: this._t("activate.title") }),
       field(this._t("activate.titleLabel"), title),
-      field(this._t("activate.area"), area),
+      areaFieldset,
+      h("p", { class: "hint", text: this._t("activate.areaHint") }),
       warning,
       h("div", { class: "row" }, field(this._t("activate.due"), due, this._t("activate.dueHint")), field(this._t("activate.lastDone"), lastDone)),
       type === "interval" ? field(this._t("activate.frequency"), freq, freqHint) : null,
@@ -2110,11 +2137,14 @@ class HouseholdMaintenancePanel extends HTMLElement {
 
     const rows = templates.map((template) => {
       const type = template.defaults.recurrence.type;
-      const area = this._activationAreaSelect(template, "area_id");
+      const areaBoxes = this._areaCheckboxes();
       const warning = h("span", { class: "warning-inline" });
-      area.addEventListener("change", () => {
-        warning.textContent = this._activeAreaWarning(template, area.value);
-      });
+      const refreshArea = () => {
+        const dup = this._alreadyActiveNames(template, this._checkedAreas(areaBoxes.boxes));
+        warning.textContent = dup.length ? this._t("activate.alreadyActiveAreas", { areas: namesList(this._hass, dup) }) : "";
+      };
+      areaBoxes.boxes.forEach((box) => box.addEventListener("change", refreshArea));
+      const areaCell = h("div", { class: "area-checkboxes" }, areaBoxes.labels, warning);
       const due = h("input", { name: "due_at", type: "datetime-local", value: "" });
       const lastDone = h("input", { name: "last_done_at", type: "datetime-local", value: "" });
       const freq = h("input", {
@@ -2144,11 +2174,18 @@ class HouseholdMaintenancePanel extends HTMLElement {
           : type === "weekly"
             ? h("span", { class: "freq-group" }, weekdays.fieldset, everyWeeks, weekTime)
             : h("span", { text: this._t("detail.dash") });
-      return { template, area, warning, due, lastDone, freq, type, weekdays, everyWeeks, weekTime, freqCell };
+      return { template, areaBoxes, areaCell, due, lastDone, freq, type, weekdays, everyWeeks, weekTime, freqCell };
     });
 
     const error = h("p", { class: "form-error", role: "alert" });
-    const submit = h("button", { type: "submit", class: "primary", text: this._t("group.submit") });
+    const submit = h("button", { type: "submit", class: "primary" });
+
+    const refreshSubmit = () => {
+      const total = rows.reduce((sum, { areaBoxes }) => sum + (this._checkedAreas(areaBoxes.boxes).length || 1), 0);
+      submit.textContent = total === 1 ? this._t("activate.createOne") : this._t("activate.createMany", { n: total });
+    };
+    rows.forEach(({ areaBoxes }) => areaBoxes.boxes.forEach((box) => box.addEventListener("change", refreshSubmit)));
+    refreshSubmit();
 
     const th = (text, cls) => h("th", { class: cls, text });
     const thead = h(
@@ -2167,12 +2204,12 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const tbody = h(
       "tbody",
       {},
-      rows.map(({ template, area, warning, due, lastDone, freqCell }) =>
+      rows.map(({ template, areaCell, due, lastDone, freqCell }) =>
         h(
           "tr",
           {},
           h("td", { "data-label": this._t("group.headingModel"), class: "model-name", text: template.defaults.title }),
-          h("td", { "data-label": this._t("group.headingArea"), class: "col-area" }, area, warning),
+          h("td", { "data-label": this._t("group.headingArea"), class: "col-area" }, areaCell),
           h("td", { "data-label": this._t("group.headingDue"), class: "col-due" }, due),
           h("td", { "data-label": this._t("group.headingLastDone"), class: "col-lastdone" }, lastDone),
           h("td", { "data-label": this._t("group.headingFrequency"), class: "col-freq" }, freqCell),
@@ -2189,7 +2226,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
           ev.preventDefault();
           error.textContent = "";
           const items = [];
-          for (const { template, area, due, lastDone, freq, type, weekdays, everyWeeks, weekTime } of rows) {
+          for (const { template, areaBoxes, due, lastDone, freq, type, weekdays, everyWeeks, weekTime } of rows) {
             let recurrence = null;
             if (type === "weekly") {
               const parsed = this._weeklyRecurrence(weekdays.boxes, everyWeeks.value, weekTime.value);
@@ -2205,14 +2242,18 @@ class HouseholdMaintenancePanel extends HTMLElement {
               return;
             }
             items.push(
-              this._activationPayload(template, {
-                area: area.value,
+              ...this._activationItems(template, {
+                areas: this._checkedAreas(areaBoxes.boxes),
                 due: due.value,
                 lastDone: lastDone.value,
                 freq: type === "interval" ? freqParsed.value : null,
                 recurrence,
               }),
             );
+          }
+          if (items.length > MAX_ACTIVATION_ITEMS) {
+            error.textContent = this._t("activate.tooMany", { total: items.length, max: MAX_ACTIVATION_ITEMS });
+            return;
           }
           submit.disabled = true;
           const outcome = await this._call(
