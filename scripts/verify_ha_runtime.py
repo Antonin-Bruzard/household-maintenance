@@ -70,6 +70,9 @@ SIDEBAR_TITLE = "Tâches maison"
 SIDEBAR_ICON = "mdi:hammer"
 STORAGE_VERSION = 5
 REPO_ROOT = Path(__file__).resolve().parents[1]
+MANIFEST_VERSION = json.loads(
+    (REPO_ROOT / "custom_components" / DOMAIN / "manifest.json").read_text(encoding="utf-8")
+)["version"]
 TEST_CATALOG = REPO_ROOT / "tests" / "fixtures" / "catalog"
 CI_CATALOG_DIR = CONFIG_DIR / "custom_components" / DOMAIN / "catalog"
 TEST_CATALOG_IDS = [
@@ -444,6 +447,26 @@ def assert_static_assets(token: str) -> None:
     print("Panel and Lovelace card resources are served by Home Assistant.")
 
 
+
+
+def assert_versioned_frontend(token: str, ws: HomeAssistantWebSocket) -> None:
+    """Both frontend URLs must carry ?v=<manifest version> to bust caches."""
+    panel_url = f"/household_maintenance/panel.js?v={MANIFEST_VERSION}"
+    card_url = f"/household_maintenance/household-maintenance-card.js?v={MANIFEST_VERSION}"
+    panels = ws.call({"type": "get_panels"})
+    panel = panels.get(PANEL_PATH)
+    if not panel:
+        fail(f"Panel {PANEL_PATH} is not registered: {panels}")
+    custom = (panel.get("config") or {}).get("_panel_custom") or {}
+    if custom.get("module_url") != panel_url:
+        fail(f"Panel module URL is not versioned: {custom.get('module_url')!r} != {panel_url!r}")
+    index = get_text("/", token)
+    if card_url not in index:
+        fail(f"The extra JS URL served to the frontend is not versioned: {card_url!r} missing from index")
+    # The query string must not break the static file serving.
+    get_text(panel_url, token)
+    get_text(card_url, token)
+    print(f"Panel and card URLs carry the manifest version (v={MANIFEST_VERSION}).")
 
 
 def seed_v1_store() -> None:
@@ -1277,6 +1300,7 @@ def exercise_runtime(token: str) -> None:
         admin.call({"type": "subscribe_events", "event_type": EVENT_UPDATED})
         configure_integration(token, admin)
         assert_static_assets(token)
+        assert_versioned_frontend(token, admin)
         assert_v1_migration(admin)
         area = admin.call({"type": "config/area_registry/create", "name": "CI Kitchen"})
         area_id = area.get("area_id")

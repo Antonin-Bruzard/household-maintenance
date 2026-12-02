@@ -235,6 +235,7 @@ def _stub_home_assistant() -> dict[str, types.ModuleType]:
         "homeassistant.helpers.config_validation",
         "homeassistant.helpers.event",
         "homeassistant.helpers.storage",
+        "homeassistant.loader",
         "homeassistant.util",
         "homeassistant.util.dt",
     ]
@@ -252,6 +253,9 @@ def _stub_home_assistant() -> dict[str, types.ModuleType]:
     helpers.area_registry = modules["homeassistant.helpers.area_registry"]
     helpers.config_validation = modules["homeassistant.helpers.config_validation"]
     helpers.event = modules["homeassistant.helpers.event"]
+    modules["homeassistant.loader"].async_get_integration = mock.AsyncMock(
+        return_value=mock.MagicMock(version="9.9.9")
+    )
     modules["homeassistant.util"].dt = modules["homeassistant.util.dt"]
     return modules
 
@@ -284,7 +288,9 @@ class CardRegistrationTest(unittest.TestCase):
                 for name in [name for name in sys.modules if name.startswith(package)]:
                     del sys.modules[name]
 
-        frontend.add_extra_js_url.assert_called_once_with(hass, "/household_maintenance/household-maintenance-card.js")
+        frontend.add_extra_js_url.assert_called_once_with(
+            hass, "/household_maintenance/household-maintenance-card.js?v=9.9.9"
+        )
         served = [call.args for call in frontend.StaticPathConfig.call_args_list]
         self.assertIn("/household_maintenance/household-maintenance-card.js", [args[0] for args in served])
 

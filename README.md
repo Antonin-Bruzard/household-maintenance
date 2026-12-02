@@ -52,6 +52,8 @@ The integration loads the card automatically on every dashboard, in storage and 
 
 > If you added the resource `/household_maintenance/household-maintenance-card.js` by hand before version 1.1.0, you can delete it in **Settings → Dashboards → ⋮ → Resources**. Keeping it does no harm: the card is only defined once.
 
+The integration requests the panel and the card with a `?v=<version>` query string taken from `manifest.json`, so a browser or the Home Assistant frontend service worker never keeps an old copy after an update. The static files themselves stay at the bare `/household_maintenance/panel.js` and `/household_maintenance/household-maintenance-card.js` paths.
+
 To add the card from the interface, open a dashboard, choose **Edit dashboard → Add card** and pick **Household Maintenance**. The card picker shows a live preview with your real tasks, or « Rien à faire bientôt » when none needs attention; the **Fait** button does nothing in the preview. The visual editor then sets every option below, and switching to the YAML editor and back keeps the configuration.
 
 In YAML:

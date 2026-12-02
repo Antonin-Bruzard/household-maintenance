@@ -15,6 +15,7 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized, Unkno
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from . import catalog as catalog_module
@@ -413,10 +414,20 @@ async def websocket_delete(hass: HomeAssistant, connection: websocket_api.Active
     await _mutate(hass, connection, msg, "delete")
 
 
+async def _async_frontend_version(hass: HomeAssistant) -> str:
+    """Return the integration version, read through the async loader (A11)."""
+    integration = await async_get_integration(hass, DOMAIN)
+    version = integration.version
+    return str(version) if version is not None else "0"
+
+
 async def _async_setup_runtime(hass: HomeAssistant) -> None:
     if DOMAIN in hass.data:
         return
+    version = await _async_frontend_version(hass)
     root = Path(__file__).parent / "frontend"
+    # The static path stays the bare URL; only the frontend URLs carry the
+    # version query string so browser and service-worker caches bust on update.
     await hass.http.async_register_static_paths([
         frontend.StaticPathConfig(PANEL_URL, str(root / "panel.js"), cache_headers=False),
         frontend.StaticPathConfig(CARD_URL, str(root / "household-maintenance-card.js"), cache_headers=False),
@@ -424,7 +435,7 @@ async def _async_setup_runtime(hass: HomeAssistant) -> None:
     # Load the Lovelace card on every dashboard, in storage and YAML mode alike,
     # so no manual Lovelace resource is needed. A leftover manual resource is
     # harmless: the card script only defines its elements once.
-    frontend.add_extra_js_url(hass, CARD_URL)
+    frontend.add_extra_js_url(hass, f"{CARD_URL}?v={version}")
     # The catalog is read from disk in the executor; a missing catalog is empty
     # and an invalid one is logged and ignored, so tasks keep working.
     catalog = await hass.async_add_executor_job(
@@ -454,12 +465,13 @@ async def _async_register_panel(hass: HomeAssistant, entry: ConfigEntry) -> None
     """
     title = entry.options.get(CONF_SIDEBAR_TITLE, PANEL_TITLE)
     icon = entry.options.get(CONF_SIDEBAR_ICON, PANEL_ICON)
+    version = await _async_frontend_version(hass)
     frontend.async_remove_panel(hass, PANEL_PATH, warn_if_unknown=False)
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_PATH,
         webcomponent_name=PANEL_COMPONENT,
-        module_url=PANEL_URL,
+        module_url=f"{PANEL_URL}?v={version}",
         sidebar_title=title,
         sidebar_icon=icon,
         require_admin=False,
