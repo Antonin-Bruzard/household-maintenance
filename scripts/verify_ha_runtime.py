@@ -389,6 +389,9 @@ class HomeAssistantWebSocket:
         while True:
             message = self._recv()
             if message.get("type") == "event":
+                # Buffer events that arrive while we wait for the result so
+                # wait_for_event can consume them afterwards instead of losing
+                # them to the result message.
                 self.events.append(message)
                 continue
             if message.get("id") != request_id:
@@ -399,7 +402,16 @@ class HomeAssistantWebSocket:
                 fail(f"WebSocket command {command['type']} failed: {message}")
             return message.get("result", {})
 
-    def wait_for_event(self, event_type: str = EVENT_UPDATED, timeout: float = 10) -> dict[str, Any]:
+    def subscribe(self, event_type: str = EVENT_UPDATED) -> None:
+        """Subscribe to an event and block until the subscription is confirmed.
+
+        ``call`` only returns once the ``subscribe_events`` result arrives,
+        and Home Assistant registers the listener before sending that result,
+        so no mutation performed afterwards can outrun this subscription.
+        """
+        self.call({"type": "subscribe_events", "event_type": event_type})
+
+    def wait_for_event(self, event_type: str = EVENT_UPDATED, timeout: float = 20) -> dict[str, Any]:
         """Consume and return the first buffered or incoming event of a type."""
         deadline = time.monotonic() + timeout
         try:
@@ -411,12 +423,16 @@ class HomeAssistantWebSocket:
                 try:
                     message = self._recv()
                 except websocket.WebSocketTimeoutException:
-                    break
+                    continue
                 if message.get("type") == "event":
                     self.events.append(message)
         finally:
             self._socket.settimeout(20)
-        fail(f"Did not receive {event_type} after mutation")
+        received = [
+            (event.get("event", {}).get("event_type"), event.get("event", {}).get("data"))
+            for event in self.events
+        ]
+        fail(f"Did not receive {event_type} after mutation; received {received or 'no events'}")
 
     def expect_error(self, command: dict[str, Any], code: str) -> None:
         error = self.call(command, allow_error=True).get("_error")
@@ -855,7 +871,7 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
     admin = HomeAssistantWebSocket(token)
     member = HomeAssistantWebSocket(member_token)
     try:
-        admin.call({"type": "subscribe_events", "event_type": EVENT_UPDATED})
+        admin.subscribe()
         services = admin.call({"type": "get_services"}).get(DOMAIN, {})
         for name in ("trigger", "complete"):
             if name not in services:
@@ -1342,7 +1358,7 @@ def exercise_trigger_runtime(token: str, member_token: str) -> dict[str, str]:
 def exercise_runtime(token: str) -> None:
     admin = HomeAssistantWebSocket(token)
     try:
-        admin.call({"type": "subscribe_events", "event_type": EVENT_UPDATED})
+        admin.subscribe()
         configure_integration(token, admin)
         assert_static_assets(token)
         assert_versioned_frontend(token, admin)
