@@ -58,6 +58,7 @@ __init__.py, store.py, sensor.py, config_flow.py ──▶ const.py
 | Un écran ou un libellé du panneau | `frontend/panel.js` (dictionnaire `I18N` fr/en) |
 | Un élément de la carte Lovelace | `frontend/household-maintenance-card.js` |
 | Un test unitaire | `tests/test_*.py` (sans HA) ; fixtures dans `tests/fixtures/` |
+| Un test du frontend | `tests/js/*.test.mjs` (node --test, DOM simulé, sans dépendance npm) |
 | Un test du contrat runtime | `scripts/verify_ha_runtime.py` |
 
 - **A7** : tout nouveau code est placé selon ce tableau.

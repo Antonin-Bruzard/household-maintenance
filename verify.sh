@@ -7,6 +7,7 @@ node --check prototype/frontend/household-maintenance-panel.js
 node --check prototype/frontend/household-maintenance-card.js
 node --check custom_components/household_maintenance/frontend/panel.js
 node --check custom_components/household_maintenance/frontend/household-maintenance-card.js
+node --test tests/js/
 python3 - <<'PY'
 import json
 from pathlib import Path

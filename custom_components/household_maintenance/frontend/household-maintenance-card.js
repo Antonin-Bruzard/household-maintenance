@@ -318,6 +318,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
     this._minutes = new Map();
     this._seq = 0;
     this._started = false;
+    this._t = (key, params) => tr(this._hass, key, params);
   }
 
   static getStubConfig() {
@@ -330,10 +331,6 @@ class HouseholdMaintenanceCard extends HTMLElement {
 
   _lang() {
     return lang(this._hass);
-  }
-
-  _t(key, params) {
-    return tr(this._hass, key, params);
   }
 
   setConfig(config) {
