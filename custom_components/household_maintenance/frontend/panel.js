@@ -319,6 +319,9 @@ const I18N = {
     "undo.button": "Annuler ({s} s)",
     "undo.aria": "Annuler la dernière action sur « {title} »",
     "undo.failed": "Annulation impossible.",
+    "undo.success": "Action annulée.",
+    "undo.banner.done": "« {title} » marquée faite",
+    "undo.banner.postponed": "« {title} » reportée",
 
     "postpone.title": "Reporter « {title} »",
     "postpone.button": "Reporter",
@@ -638,6 +641,9 @@ const I18N = {
     "undo.button": "Undo ({s} s)",
     "undo.aria": "Undo the last action on “{title}”",
     "undo.failed": "Undo failed.",
+    "undo.success": "Action undone.",
+    "undo.banner.done": "“{title}” marked done",
+    "undo.banner.postponed": "“{title}” postponed",
 
     "postpone.title": "Postpone “{title}”",
     "postpone.button": "Postpone",
@@ -1040,6 +1046,13 @@ const STYLE = `
 
   .task-icon { --mdc-icon-size: 24px; color: var(--secondary-text-color, #616161); flex: 0 0 auto; }
   .undo { color: var(--primary-text-color, #212121); border-color: var(--warning-color, #ffa600); }
+  .undo-banner { margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+  .undo-banner:empty { display: none; }
+  .undo-entry {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+    padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--warning-color, #ffa600); background: rgba(255, 166, 0, 0.12);
+  }
   .members-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   li.member-row { padding: 10px 12px; border-radius: 10px; background: var(--card-background-color, #fff); border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
   .member-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -1410,12 +1423,13 @@ class HouseholdMaintenancePanel extends HTMLElement {
 
   // ---- undo (60 s) -------------------------------------------------------
 
-  _startUndo(taskId, token) {
+  _startUndo(taskId, token, title, kind) {
     const deadline = Date.now() + UNDO_TTL_MS;
-    this._undoTokens.set(taskId, { token, deadline });
+    this._undoTokens.set(taskId, { token, deadline, title, kind });
     if (!this._undoTicker) {
       this._undoTicker = setInterval(() => this._tickUndo(), 1000);
     }
+    this._renderUndoBanner();
     this._renderList();
   }
 
@@ -1425,7 +1439,10 @@ class HouseholdMaintenancePanel extends HTMLElement {
       if (now >= entry.deadline) this._undoTokens.delete(taskId);
     }
     if (!this._undoTokens.size) this._stopUndoTicker();
-    if (this.isConnected) this._renderList();
+    if (this.isConnected) {
+      this._renderUndoBanner();
+      this._renderList();
+    }
   }
 
   _stopUndoTicker() {
@@ -1439,14 +1456,42 @@ class HouseholdMaintenancePanel extends HTMLElement {
     return Math.max(0, Math.ceil((entry.deadline - Date.now()) / 1000));
   }
 
-  async _undo(task, button) {
-    const entry = this._undoTokens.get(task.id);
+  _renderUndoBanner() {
+    if (!this._undoBanner) return;
+    const entries = [];
+    for (const [taskId, entry] of this._undoTokens) {
+      const kind = entry.kind === "postponed" ? "postponed" : "done";
+      const button = h("button", {
+        type: "button",
+        class: "undo",
+        text: this._t("undo.button", { s: this._undoSecondsLeft(taskId) }),
+        "data-key": `undo:${taskId}`,
+        "aria-label": this._t("undo.aria", { title: entry.title }),
+        onclick: () => this._undo(taskId),
+      });
+      entries.push(
+        h(
+          "div",
+          { class: "undo-entry" },
+          h("span", { text: this._t(`undo.banner.${kind}`, { title: entry.title }) }),
+          button,
+        ),
+      );
+    }
+    this._undoBanner.replaceChildren(...entries);
+  }
+
+  async _undo(taskId) {
+    const entry = this._undoTokens.get(taskId);
     if (!entry) return;
-    this._undoTokens.delete(task.id);
+    this._undoTokens.delete(taskId);
     if (!this._undoTokens.size) this._stopUndoTicker();
-    button.disabled = true;
-    const outcome = await this._call({ type: "household_maintenance/undo", undo_token: entry.token });
-    if (!outcome.ok) this._showNotice(outcome.error, "error");
+    const outcome = await this._call(
+      { type: "household_maintenance/undo", undo_token: entry.token },
+      this._t("undo.success"),
+    );
+    if (!outcome.ok) this._showNotice(this._t("undo.failed"), "error");
+    this._renderUndoBanner();
     this._renderList();
   }
 
@@ -1568,6 +1613,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       SORT_VALUES.map((value) => h("option", { value, text: this._t(`sort.${value}`), selected: value === this._sort })),
     );
     this._notice = h("div", { class: "notice", role: "status", "aria-live": "polite" });
+    this._undoBanner = h("div", { class: "undo-banner", role: "status", "aria-live": "polite" });
     this._summary = h("p", { class: "summary", "aria-live": "polite" });
     this._list = h("ul", { class: "tasks", "aria-label": this._t("list.aria") });
     this._dialog = h("dialog", { "aria-labelledby": "hm-form-title" });
@@ -1613,6 +1659,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
         labelled("hm-sort", this._t("filter.sort"), this._sortSelect),
       ),
       this._notice,
+      this._undoBanner,
       this._summary,
       this._list,
     );
@@ -1640,6 +1687,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     );
     this._renderAreaFilter();
     this._renderToolbar();
+    this._renderUndoBanner();
   }
 
   _renderToolbar() {
@@ -1778,7 +1826,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
 
     const actions = h("div", { class: "actions" });
     if (task.status !== "done") actions.append(this._doneButton(task));
-    if (this._undoTokens.has(id)) actions.append(this._undoButton(task));
     if (this._postponable(task)) actions.append(this._postponeButton(task));
     actions.append(
       h("button", {
@@ -1826,19 +1873,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
     return h("span", { class: "done-group" }, button);
   }
 
-  _undoButton(task) {
-    const seconds = this._undoSecondsLeft(task.id);
-    const button = h("button", {
-      type: "button",
-      class: "undo",
-      text: this._t("undo.button", { s: seconds }),
-      "data-key": `undo:${task.id}`,
-      "aria-label": this._t("undo.aria", { title: task.title }),
-      onclick: () => this._undo(task, button),
-    });
-    return h("span", {}, button);
-  }
-
   _postponeButton(task) {
     const button = h("button", {
       type: "button",
@@ -1877,7 +1911,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       const outcome = await this._call(message, this._t("postpone.done", { title: task.title }));
       if (outcome.ok) {
         this._closeForm();
-        if (outcome.result && outcome.result.undo_token) this._startUndo(task.id, outcome.result.undo_token);
+        if (outcome.result && outcome.result.undo_token) this._startUndo(task.id, outcome.result.undo_token, task.title, "postponed");
       } else {
         submit.disabled = false;
         error.textContent = outcome.error;
@@ -1983,7 +2017,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       if (outcome.ok) {
         this._minutes.delete(task.id);
         this._closeForm();
-        if (outcome.result && outcome.result.undo_token) this._startUndo(task.id, outcome.result.undo_token);
+        if (outcome.result && outcome.result.undo_token) this._startUndo(task.id, outcome.result.undo_token, task.title, "done");
       } else {
         submit.disabled = false;
         error.textContent = outcome.error;

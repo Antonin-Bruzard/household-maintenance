@@ -69,6 +69,9 @@ const I18N = {
     "card.undo": "Annuler ({s} s)",
     "card.undoAria": "Annuler la dernière action sur « {title} »",
     "card.undoFailed": "Annulation impossible.",
+    "card.undoSuccess": "Action annulée.",
+    "card.undoBanner.done": "« {title} » marquée faite",
+    "card.undoBanner.postponed": "« {title} » reportée",
     "card.postpone": "Reporter",
     "card.postponeAria": "Reporter « {title} »",
     "card.postpone.title": "Reporter « {title} »",
@@ -136,6 +139,9 @@ const I18N = {
     "card.undo": "Undo ({s} s)",
     "card.undoAria": "Undo the last action on “{title}”",
     "card.undoFailed": "Undo failed.",
+    "card.undoSuccess": "Action undone.",
+    "card.undoBanner.done": "“{title}” marked done",
+    "card.undoBanner.postponed": "“{title}” postponed",
     "card.postpone": "Postpone",
     "card.postponeAria": "Postpone “{title}”",
     "card.postpone.title": "Postpone “{title}”",
@@ -362,6 +368,13 @@ const STYLE = `
   [data-status="upcoming"] { --status-color: var(--info-color, #039be5); }
   .icon { --mdc-icon-size: 20px; color: var(--secondary-text-color, #616161); }
   .undo { border-color: var(--warning-color, #ffa600); }
+  .undo-banner { margin: 8px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .undo-banner:empty { display: none; }
+  .undo-entry {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+    padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--warning-color, #ffa600); background: rgba(255, 166, 0, 0.12);
+  }
   dialog {
     width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px);
     padding: 16px; border: none; border-radius: 16px;
@@ -475,8 +488,8 @@ class HouseholdMaintenanceCard extends HTMLElement {
 
   // ---- undo (60 s) -------------------------------------------------------
 
-  _startUndo(taskId, token) {
-    this._undoTokens.set(taskId, { token, deadline: Date.now() + UNDO_TTL_MS });
+  _startUndo(taskId, token, title, kind) {
+    this._undoTokens.set(taskId, { token, deadline: Date.now() + UNDO_TTL_MS, title, kind });
     if (!this._undoTicker) this._undoTicker = setInterval(() => this._tickUndo(), 1000);
     this._render();
   }
@@ -499,18 +512,44 @@ class HouseholdMaintenanceCard extends HTMLElement {
     return Math.max(0, Math.ceil((entry.deadline - Date.now()) / 1000));
   }
 
-  async _undo(task) {
-    const entry = this._undoTokens.get(task.id);
+  async _undo(taskId) {
+    const entry = this._undoTokens.get(taskId);
     if (!entry) return;
-    this._undoTokens.delete(task.id);
+    this._undoTokens.delete(taskId);
     if (!this._undoTokens.size) this._stopUndoTicker();
     try {
       await this._hass.callWS({ type: "household_maintenance/undo", undo_token: entry.token });
+      this._setNotice(this._t("card.undoSuccess"), false);
       this._scheduleRefresh(0);
     } catch (err) {
       this._setNotice(this._t("card.undoFailed"), true);
     }
     this._render();
+  }
+
+  _undoBannerNode() {
+    const entries = [];
+    for (const [taskId, entry] of this._undoTokens) {
+      const kind = entry.kind === "postponed" ? "postponed" : "done";
+      const button = h("button", {
+        type: "button",
+        class: "undo",
+        text: this._t("card.undo", { s: this._undoSecondsLeft(taskId) }),
+        "data-key": `undo:${taskId}`,
+        "aria-label": this._t("card.undoAria", { title: entry.title }),
+        onclick: () => this._undo(taskId),
+      });
+      entries.push(
+        h(
+          "div",
+          { class: "undo-entry" },
+          h("span", { text: this._t(`card.undoBanner.${kind}`, { title: entry.title }) }),
+          button,
+        ),
+      );
+    }
+    if (!entries.length) return null;
+    return h("div", { class: "undo-banner", role: "status", "aria-live": "polite" }, entries);
   }
 
   _subscribe() {
@@ -630,7 +669,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
           false,
         );
         this._closeDialog();
-        if (result && result.undo_token) this._startUndo(task.id, result.undo_token);
+        if (result && result.undo_token) this._startUndo(task.id, result.undo_token, task.title, "done");
         this._scheduleRefresh(0);
       } catch (err) {
         submit.disabled = false;
@@ -672,7 +711,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
         const result = await this._hass.callWS(message);
         this._setNotice(this._t("card.postpone.done", { title: task.title }), false);
         this._closeDialog();
-        if (result && result.undo_token) this._startUndo(task.id, result.undo_token);
+        if (result && result.undo_token) this._startUndo(task.id, result.undo_token, task.title, "postponed");
         this._scheduleRefresh(0);
       } catch (err) {
         submit.disabled = false;
@@ -750,16 +789,6 @@ class HouseholdMaintenanceCard extends HTMLElement {
       onclick: () => this._openDoneDialog(task),
     });
     const area = this._area(task);
-    const undo = this._undoTokens.has(task.id)
-      ? h("button", {
-          type: "button",
-          class: "undo",
-          text: this._t("card.undo", { s: this._undoSecondsLeft(task.id) }),
-          "data-key": `undo:${task.id}`,
-          "aria-label": this._t("card.undoAria", { title: task.title }),
-          onclick: () => this._undo(task),
-        })
-      : null;
     const postpone = this._postponable(task)
       ? h("button", {
           type: "button",
@@ -787,7 +816,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
           h("span", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
         ),
       ),
-      h("span", { class: "done" }, button, undo, postpone),
+      h("span", { class: "done" }, button, postpone),
     );
   }
 
@@ -806,6 +835,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
 
     this._notice = h("p", { class: "notice", role: "status", "aria-live": "polite" });
     this._renderNotice();
+    const undoBanner = this._undoBannerNode();
 
     const count = this._loaded && !this._error && tasks.length
       ? h("span", { class: "count", text: this._t("card.count", { n: formatNumber(this._hass, tasks.length) }) })
@@ -821,6 +851,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
         header,
         body,
         this._notice,
+        undoBanner,
         h(
           "div",
           { class: "footer" },

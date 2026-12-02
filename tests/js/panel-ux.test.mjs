@@ -303,7 +303,7 @@ test("the undo button appears with the token, sends undo and expires after 60 s"
   panel.hass = hass;
   await panel._refresh();
 
-  panel._startUndo("1", "tok1");
+  panel._startUndo("1", "tok1", "Overdue", "done");
   assert.ok(panel._undoTokens.has("1"));
   assert.ok(panel._undoSecondsLeft("1") > 0 && panel._undoSecondsLeft("1") <= 60);
 
@@ -315,7 +315,7 @@ test("the undo button appears with the token, sends undo and expires after 60 s"
   panel._tickUndo();
   assert.ok(!panel._undoTokens.has("1"), "the undo entry must disappear after 60 s");
 
-  panel._startUndo("1", "tok2");
+  panel._startUndo("1", "tok2", "Overdue", "done");
   panel._renderList();
   const undoButton2 = findAll(panel.shadowRoot, (n) => n.tagName === "button" && /Undo/.test(n._text || ""))[0];
   await undoButton2.click();

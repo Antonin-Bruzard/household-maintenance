@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.5.1] - 2026-12-03
+
+### Fixes
+- The **Undo (NN s)** button now lives in its own banner (one entry per pending action) instead of on the task row, so it stays visible after a **Fait** or a postpone removes the task from the card or the active panel list.
+
 ## [1.5.0] - 2026-12-02
 
 ### Features
