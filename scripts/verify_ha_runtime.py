@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -539,7 +540,7 @@ def seed_v1_store() -> None:
     configuration = CONFIGURATION_FILE.read_text(encoding="utf-8") if CONFIGURATION_FILE.is_file() else "default_config:\n"
     if "hm_ci_wake" not in configuration:
         configuration = configuration.rstrip("\n") + "\n" + CI_HELPERS
-    if "automation:" not in configuration:
+    if not re.search(r"(?m)^automation:", configuration):
         configuration = configuration.rstrip("\n") + "\nautomation: !include automations.yaml\n"
     CONFIGURATION_FILE.write_text(configuration, encoding="utf-8")
     AUTOMATIONS_FILE.write_text(CI_AUTOMATIONS, encoding="utf-8")
