@@ -16,13 +16,17 @@ const DEFAULT_LIMIT = 3;
 const MAX_LIMIT = 20;
 const DEFAULT_TITLE = "Maintenance";
 const ACTUAL_MINUTES = [1, 1440];
-const CARD_STATUSES = ["overdue", "due_today", "upcoming"];
+const CARD_STATUSES = ["overdue", "due_today", "due", "upcoming"];
 const ATTENTION = new Set(CARD_STATUSES);
+const UNDO_TTL_MS = 60 * 1000;
+const MINUTE_SHORTCUTS = [5, 10, 15, 30];
+const POSTPONE_DAYS = { tomorrow: 1, three_days: 3, one_week: 7 };
 
 const I18N = {
   fr: {
     "status.overdue": "En retard",
     "status.due_today": "Aujourd'hui",
+    "status.due": "À faire",
     "status.upcoming": "Bientôt",
 
     "recurrence.daily": "Tous les jours",
@@ -57,6 +61,24 @@ const I18N = {
     "card.minutesError": "Durée réelle : un entier entre {min} et {max} minutes, ou laisser vide.",
     "card.doneComplete": "« {title} » : fait{duration}.",
     "card.durationSuffix": " en {min} min",
+    "card.member": "Membre",
+    "card.memberRequired": "Choisissez un membre.",
+    "card.minutesOptional": "Facultatif.",
+    "card.validate": "Valider",
+    "card.close": "Fermer",
+    "card.undo": "Annuler ({s} s)",
+    "card.undoAria": "Annuler la dernière action sur « {title} »",
+    "card.undoFailed": "Annulation impossible.",
+    "card.postpone": "Reporter",
+    "card.postponeAria": "Reporter « {title} »",
+    "card.postpone.title": "Reporter « {title} »",
+    "card.postpone.tomorrow": "Demain",
+    "card.postpone.plusDays3": "+3 jours",
+    "card.postpone.plusWeek": "+1 semaine",
+    "card.postpone.date": "Date…",
+    "card.postpone.done": "« {title} » reportée.",
+    "card.postpone.dateRequired": "Choisissez une date.",
+    "card.postpone.dateInvalid": "Date invalide.",
     "card.description": "Tâches à faire bientôt, avec un bouton « Fait » et un lien vers le panel.",
 
     "editor.title": "Titre (vide pour masquer l'en-tête)",
@@ -73,6 +95,7 @@ const I18N = {
   en: {
     "status.overdue": "Overdue",
     "status.due_today": "Due today",
+    "status.due": "To do",
     "status.upcoming": "Upcoming",
 
     "recurrence.daily": "Every day",
@@ -105,6 +128,24 @@ const I18N = {
     "card.minutesError": "Actual duration: an integer between {min} and {max} minutes, or leave empty.",
     "card.doneComplete": "“{title}”: done{duration}.",
     "card.durationSuffix": " in {min} min",
+    "card.member": "Member",
+    "card.memberRequired": "Choose a member.",
+    "card.minutesOptional": "Optional.",
+    "card.validate": "Validate",
+    "card.close": "Close",
+    "card.undo": "Undo ({s} s)",
+    "card.undoAria": "Undo the last action on “{title}”",
+    "card.undoFailed": "Undo failed.",
+    "card.postpone": "Postpone",
+    "card.postponeAria": "Postpone “{title}”",
+    "card.postpone.title": "Postpone “{title}”",
+    "card.postpone.tomorrow": "Tomorrow",
+    "card.postpone.plusDays3": "+3 days",
+    "card.postpone.plusWeek": "+1 week",
+    "card.postpone.date": "Date…",
+    "card.postpone.done": "“{title}” postponed.",
+    "card.postpone.dateRequired": "Choose a date.",
+    "card.postpone.dateInvalid": "Invalid date.",
     "card.description": "Tasks to do soon, with a “Done” button and a link to the panel.",
 
     "editor.title": "Title (empty to hide the header)",
@@ -267,6 +308,12 @@ function parseMinutes(raw) {
   return { value };
 }
 
+function fromLocalInput(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 const STYLE = `
   :host { display: block; }
   * { box-sizing: border-box; }
@@ -310,8 +357,23 @@ const STYLE = `
     text-decoration: underline; text-decoration-color: var(--primary-color, #03a9f4); text-decoration-thickness: 2px; text-underline-offset: 4px;
   }
   [data-status="overdue"] { --status-color: var(--error-color, #db4437); }
-  [data-status="due_today"] { --status-color: var(--warning-color, #ffa600); }
+  [data-status="due"] { --status-color: var(--warning-color, #ffa600); }
+  [data-status="due_today"] { --status-color: #1565c0; }
   [data-status="upcoming"] { --status-color: var(--info-color, #039be5); }
+  .icon { --mdc-icon-size: 20px; color: var(--secondary-text-color, #616161); }
+  .undo { border-color: var(--warning-color, #ffa600); }
+  dialog {
+    width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px);
+    padding: 16px; border: none; border-radius: 16px;
+    background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+  .dialog-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .form-error { margin: 0; color: var(--error-color, #db4437); }
+  .form-error:empty { display: none; }
+  .shortcuts { display: flex; gap: 6px; margin-top: 6px; }
 `;
 
 class HouseholdMaintenanceCard extends HTMLElement {
@@ -326,6 +388,10 @@ class HouseholdMaintenanceCard extends HTMLElement {
     this._minutes = new Map();
     this._seq = 0;
     this._started = false;
+    this._members = [];
+    this._lastMemberId = null;
+    this._undoTokens = new Map();
+    this._undoTicker = null;
     this._t = (key, params) => tr(this._hass, key, params);
   }
 
@@ -375,6 +441,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
     this._started = true;
     this._subscribe();
     this._refresh();
+    this._loadMembers();
     this._timer = setInterval(() => this._refresh(), REFRESH_INTERVAL_MS);
   }
 
@@ -382,11 +449,68 @@ class HouseholdMaintenanceCard extends HTMLElement {
     this._started = false;
     clearInterval(this._timer);
     clearTimeout(this._debounce);
+    this._stopUndoTicker();
     const pending = this._unsubscribe;
     this._unsubscribe = null;
     if (pending) {
       pending.then((unsub) => Promise.resolve(unsub()).catch(() => {})).catch(() => {});
     }
+  }
+
+  async _loadMembers() {
+    if (!this._hass) return;
+    try {
+      const result = await this._hass.callWS({ type: "household_maintenance/members" });
+      this._members = (result && result.members) || [];
+      this._lastMemberId = (result && result.last_member_id) || null;
+    } catch (_) {
+      this._members = [];
+      this._lastMemberId = null;
+    }
+  }
+
+  _activeMembers() {
+    return this._members.filter((member) => !member.archived);
+  }
+
+  // ---- undo (60 s) -------------------------------------------------------
+
+  _startUndo(taskId, token) {
+    this._undoTokens.set(taskId, { token, deadline: Date.now() + UNDO_TTL_MS });
+    if (!this._undoTicker) this._undoTicker = setInterval(() => this._tickUndo(), 1000);
+    this._render();
+  }
+
+  _tickUndo() {
+    const now = Date.now();
+    for (const [taskId, entry] of this._undoTokens) if (now >= entry.deadline) this._undoTokens.delete(taskId);
+    if (!this._undoTokens.size) this._stopUndoTicker();
+    if (this.isConnected) this._render();
+  }
+
+  _stopUndoTicker() {
+    clearInterval(this._undoTicker);
+    this._undoTicker = null;
+  }
+
+  _undoSecondsLeft(taskId) {
+    const entry = this._undoTokens.get(taskId);
+    if (!entry) return 0;
+    return Math.max(0, Math.ceil((entry.deadline - Date.now()) / 1000));
+  }
+
+  async _undo(task) {
+    const entry = this._undoTokens.get(task.id);
+    if (!entry) return;
+    this._undoTokens.delete(task.id);
+    if (!this._undoTokens.size) this._stopUndoTicker();
+    try {
+      await this._hass.callWS({ type: "household_maintenance/undo", undo_token: entry.token });
+      this._scheduleRefresh(0);
+    } catch (err) {
+      this._setNotice(this._t("card.undoFailed"), true);
+    }
+    this._render();
   }
 
   _subscribe() {
@@ -425,30 +549,161 @@ class HouseholdMaintenanceCard extends HTMLElement {
     this._render();
   }
 
-  async _complete(task, input, button) {
+  _memberSelect(prefix, selectedId) {
+    const active = this._activeMembers();
+    if (!active.length) return { element: null, activeCount: 0, getValue: () => null };
+    const preselected = selectedId && active.some((m) => m.id === selectedId) ? selectedId : "";
+    const options = [];
+    if (!preselected) options.push(h("option", { value: "", text: this._t("card.memberRequired") }));
+    for (const member of active) options.push(h("option", { value: member.id, text: member.name }));
+    const select = h("select", { name: `${prefix}-member` }, options);
+    select.value = preselected;
+    return { element: select, activeCount: active.length, getValue: () => select.value || null };
+  }
+
+  _shortcutUntil(task, days) {
+    const base = task.due_at ? new Date(task.due_at) : new Date();
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, base.getHours(), base.getMinutes(), 0, 0);
+  }
+
+  _showDialog(body) {
+    if (!this._dialog) this._dialog = document.createElement("dialog");
+    if (this._dialog.parentNode !== this.shadowRoot) this.shadowRoot.append(this._dialog);
+    this._dialog.replaceChildren(body);
+    if (typeof this._dialog.showModal === "function") this._dialog.showModal();
+    else this._dialog.setAttribute("open", "");
+  }
+
+  _closeDialog() {
+    if (!this._dialog) return;
+    if (typeof this._dialog.close === "function" && this._dialog.open) this._dialog.close();
+    else this._dialog.removeAttribute("open");
+    this._dialog.replaceChildren();
+  }
+
+  _openDoneDialog(task) {
     if (this.preview) return;
-    const parsed = parseMinutes(input.value);
-    if (parsed.error) {
-      this._setNotice(this._t("card.minutesError", { min: ACTUAL_MINUTES[0], max: ACTUAL_MINUTES[1] }), true);
-      input.focus();
-      return;
-    }
-    const message = { type: "household_maintenance/complete", task_id: task.id };
-    if (parsed.value !== null) message.actual_minutes = parsed.value;
-    button.disabled = true;
-    try {
-      await this._hass.callWS(message);
-      this._minutes.delete(task.id);
-      this._setNotice(
-        this._t("card.doneComplete", { title: task.title, duration: parsed.value !== null ? this._t("card.durationSuffix", { min: parsed.value }) : "" }),
-        false,
-      );
-      this._scheduleRefresh(0);
-    } catch (err) {
-      this._setNotice(errorText(err, this._lang()), true);
-    } finally {
-      button.disabled = false;
-    }
+    this._loadMembers();
+    const activeCount = this._activeMembers().length;
+    const member = this._memberSelect("done", this._lastMemberId);
+    const minutes = h("input", {
+      type: "number",
+      inputMode: "numeric",
+      min: String(ACTUAL_MINUTES[0]),
+      max: String(ACTUAL_MINUTES[1]),
+      step: "1",
+      placeholder: this._t("card.minutesOptional"),
+      value: this._minutes.get(task.id) || "",
+      oninput: (ev) => this._minutes.set(task.id, ev.target.value),
+    });
+    const shortcuts = h(
+      "span",
+      { class: "shortcuts" },
+      MINUTE_SHORTCUTS.map((value) =>
+        h("button", { type: "button", text: `${value}`, onclick: () => { minutes.value = String(value); this._minutes.set(task.id, String(value)); } }),
+      ),
+    );
+    const error = h("p", { class: "form-error", role: "alert" });
+    const submit = h("button", { type: "button", class: "primary", text: this._t("card.validate") });
+    const refresh = () => {
+      submit.disabled = activeCount > 0 && !member.getValue();
+    };
+    if (member.element) member.element.addEventListener("change", refresh);
+    refresh();
+    submit.onclick = async () => {
+      const parsed = parseMinutes(minutes.value);
+      if (parsed.error) {
+        error.textContent = this._t("card.minutesError", { min: ACTUAL_MINUTES[0], max: ACTUAL_MINUTES[1] });
+        return;
+      }
+      const message = { type: "household_maintenance/complete", task_id: task.id };
+      if (parsed.value !== null) message.actual_minutes = parsed.value;
+      const memberId = member.getValue();
+      if (memberId) message.member_id = memberId;
+      submit.disabled = true;
+      try {
+        const result = await this._hass.callWS(message);
+        this._minutes.delete(task.id);
+        this._setNotice(
+          this._t("card.doneComplete", { title: task.title, duration: parsed.value !== null ? this._t("card.durationSuffix", { min: parsed.value }) : "" }),
+          false,
+        );
+        this._closeDialog();
+        if (result && result.undo_token) this._startUndo(task.id, result.undo_token);
+        this._scheduleRefresh(0);
+      } catch (err) {
+        submit.disabled = false;
+        error.textContent = errorText(err, this._lang());
+      }
+    };
+    this._showDialog(
+      h(
+        "div",
+        {},
+        h("div", { class: "title", text: task.title }),
+        member.element ? h("div", { class: "dialog-field" }, h("label", { text: this._t("card.member") }), member.element) : null,
+        h("div", { class: "dialog-field" }, h("label", { text: this._t("card.minutesAria", { title: task.title }) }), minutes, shortcuts),
+        error,
+        h("div", { class: "dialog-actions" }, h("button", { type: "button", text: this._t("card.close"), onclick: () => this._closeDialog() }), submit),
+      ),
+    );
+  }
+
+  _openPostponeDialog(task) {
+    if (this.preview) return;
+    this._loadMembers();
+    const activeCount = this._activeMembers().length;
+    const member = this._memberSelect("postpone", this._lastMemberId);
+    const date = h("input", { type: "datetime-local" });
+    const error = h("p", { class: "form-error", role: "alert" });
+    const submit = h("button", { type: "button", class: "primary", text: this._t("card.validate") });
+    const refresh = () => {
+      submit.disabled = activeCount > 0 && !member.getValue();
+    };
+    if (member.element) member.element.addEventListener("change", refresh);
+    refresh();
+    const send = async (until) => {
+      const message = { type: "household_maintenance/postpone", task_id: task.id, until };
+      const memberId = member.getValue();
+      if (memberId) message.member_id = memberId;
+      submit.disabled = true;
+      try {
+        const result = await this._hass.callWS(message);
+        this._setNotice(this._t("card.postpone.done", { title: task.title }), false);
+        this._closeDialog();
+        if (result && result.undo_token) this._startUndo(task.id, result.undo_token);
+        this._scheduleRefresh(0);
+      } catch (err) {
+        submit.disabled = false;
+        error.textContent = errorText(err, this._lang());
+      }
+    };
+    submit.onclick = async () => {
+      const value = fromLocalInput(date.value);
+      if (value === undefined) {
+        error.textContent = this._t("card.postpone.dateInvalid");
+        return;
+      }
+      if (!value) {
+        error.textContent = this._t("card.postpone.dateRequired");
+        return;
+      }
+      await send(value);
+    };
+    const shortcut = (days, label) => h("button", { type: "button", text: label, onclick: () => send(this._shortcutUntil(task, days).toISOString()) });
+    this._showDialog(
+      h(
+        "div",
+        {},
+        h("div", { class: "title", text: this._t("card.postpone.title", { title: task.title }) }),
+        member.element ? h("div", { class: "dialog-field" }, h("label", { text: this._t("card.member") }), member.element) : null,
+        h("div", { class: "shortcuts" }, shortcut(POSTPONE_DAYS.tomorrow, this._t("card.postpone.tomorrow")), shortcut(POSTPONE_DAYS.three_days, this._t("card.postpone.plusDays3")), shortcut(POSTPONE_DAYS.one_week, this._t("card.postpone.plusWeek"))),
+        h("div", { class: "dialog-field" }, h("label", { text: this._t("card.postpone.date") }), date),
+        error,
+        h("div", { class: "dialog-actions" }, h("button", { type: "button", text: this._t("card.close"), onclick: () => this._closeDialog() }), submit),
+      ),
+    );
   }
 
   _setNotice(text, isError) {
@@ -482,36 +737,42 @@ class HouseholdMaintenanceCard extends HTMLElement {
     return area ? area.name || task.area_id : "";
   }
 
+  _postponable(task) {
+    return Boolean(task.due_at) && task.status !== "done";
+  }
+
   _row(task) {
-    const input = h("input", {
-      type: "number",
-      inputMode: "numeric",
-      min: String(ACTUAL_MINUTES[0]),
-      max: String(ACTUAL_MINUTES[1]),
-      step: "1",
-      placeholder: this._t("card.minutesPlaceholder"),
-      value: this._minutes.get(task.id) || "",
-      "data-key": `minutes:${task.id}`,
-      "aria-label": this._t("card.minutesAria", { title: task.title }),
-      oninput: (ev) => this._minutes.set(task.id, ev.target.value),
-      onkeydown: (ev) => {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          button.click();
-        }
-      },
-    });
     const button = h("button", {
       type: "button",
       text: this._t("card.done"),
       "data-key": `done:${task.id}`,
       "aria-label": this._t("card.doneAria", { title: task.title }),
-      onclick: () => this._complete(task, input, button),
+      onclick: () => this._openDoneDialog(task),
     });
     const area = this._area(task);
+    const undo = this._undoTokens.has(task.id)
+      ? h("button", {
+          type: "button",
+          class: "undo",
+          text: this._t("card.undo", { s: this._undoSecondsLeft(task.id) }),
+          "data-key": `undo:${task.id}`,
+          "aria-label": this._t("card.undoAria", { title: task.title }),
+          onclick: () => this._undo(task),
+        })
+      : null;
+    const postpone = this._postponable(task)
+      ? h("button", {
+          type: "button",
+          text: this._t("card.postpone"),
+          "data-key": `postpone:${task.id}`,
+          "aria-label": this._t("card.postponeAria", { title: task.title }),
+          onclick: () => this._openPostponeDialog(task),
+        })
+      : null;
     return h(
       "li",
       { class: "task", "data-status": task.status },
+      task.display_icon ? h("ha-icon", { class: "icon", icon: task.display_icon }) : null,
       h(
         "div",
         { class: "info" },
@@ -526,7 +787,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
           h("span", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
         ),
       ),
-      h("span", { class: "done" }, input, button),
+      h("span", { class: "done" }, button, undo, postpone),
     );
   }
 
