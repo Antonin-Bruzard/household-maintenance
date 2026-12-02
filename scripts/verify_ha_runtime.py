@@ -69,7 +69,7 @@ DOMAIN = "household_maintenance"
 PANEL_PATH = "household-maintenance"
 SIDEBAR_TITLE = "Tâches maison"
 SIDEBAR_ICON = "mdi:hammer"
-STORAGE_VERSION = 5
+STORAGE_VERSION = 6
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_VERSION = json.loads(
     (REPO_ROOT / "custom_components" / DOMAIN / "manifest.json").read_text(encoding="utf-8")
@@ -642,7 +642,7 @@ def assert_v1_migration(admin: HomeAssistantWebSocket) -> None:
     if smoke.get("recurrence") != {"type": "interval", "days": 180} or smoke.get("concrete_risk") is not True:
         fail(f"Critical v1 task was not migrated to an at-risk interval task: {smoke}")
     if smoke.get("history") != [
-        {"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": None, "user_id": None, "declared": False}
+        {"kind": "completed", "completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": None, "user_id": None, "member_id": None, "declared": False}
     ]:
         fail(f"v1 completed_at was not migrated to history: {smoke}")
     for task in (smoke, dust):
@@ -1057,9 +1057,11 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
         assert_event(admin, "complete", laundry_id)
         done = wait_for_task(admin, laundry_id, lambda task: len(task.get("history", [])) == 2, "a second history entry")
         if done.get("status") != "dormant" or done["history"][-1] != {
+            "kind": "completed",
             "completed_at": done["history"][-1].get("completed_at"),
             "actual_minutes": None,
             "user_id": None,
+            "member_id": None,
             "declared": False,
         }:
             fail(f"Automation completion should record a null user: {done}")
@@ -1167,7 +1169,7 @@ def exercise_catalog(admin: HomeAssistantWebSocket, member_token: str, area_id: 
     if parse_time(hood_declared.get("due_at")) != last_done + timedelta(days=45) or hood_declared.get("title") != "Hotte du garage":
         fail(f"Default due date is not last_done_at + days: {hood_declared}")
     if hood_declared.get("history") != [
-        {"completed_at": hood_declared["history"][0].get("completed_at"), "actual_minutes": None, "user_id": None, "declared": True}
+        {"kind": "completed", "completed_at": hood_declared["history"][0].get("completed_at"), "actual_minutes": None, "user_id": None, "member_id": None, "declared": True}
     ] or parse_time(hood_declared["history"][0]["completed_at"]) != last_done:
         fail(f"last_done_at was not recorded as a declared history entry: {hood_declared}")
     if parse_time(hood_declared.get("last_completed_at")) != last_done:
@@ -1247,7 +1249,7 @@ def assert_v2_migration(token: str) -> None:
         if boiler.get("template_id") is not None or boiler.get("template_revision_seen") is not None:
             fail(f"v2 task lacks v3 catalog defaults: {boiler}")
         if boiler.get("history") != [
-            {"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 55, "user_id": None, "declared": False}
+            {"kind": "completed", "completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 55, "user_id": None, "member_id": None, "declared": False}
         ]:
             fail(f"v2 history entries were not migrated with declared false: {boiler}")
         if boiler.get("recurrence") != {"type": "interval", "days": 365} or boiler.get("concrete_risk") is not True:
@@ -1279,7 +1281,7 @@ def assert_v3_migration(token: str) -> None:
         if gutters.get("recurrence") != {"type": "interval", "days": 30} or gutters.get("anchor") is not None:
             fail(f"v3 task fields changed during the v3 -> v5 migration: {gutters}")
         if gutters.get("history") != [
-            {"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 20, "user_id": None, "declared": True}
+            {"kind": "completed", "completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 20, "user_id": None, "member_id": None, "declared": True}
         ]:
             fail(f"v3 declared history changed during the v3 -> v5 migration: {gutters}")
         stored = read_store_file()
@@ -1461,6 +1463,91 @@ def exercise_trigger_runtime(token: str, member_token: str) -> dict[str, str]:
         admin.close()
 
 
+def exercise_household_members(token: str, member_token: str) -> tuple[str, str]:
+    """Household members: create, complete with member, undo, postpone, icons."""
+    admin = HomeAssistantWebSocket(token)
+    member = HomeAssistantWebSocket(member_token)
+    try:
+        initial = admin.call({"type": f"{DOMAIN}/members"})
+        if initial.get("members") != [] or initial.get("last_member_id") is not None:
+            fail(f"Members should start empty: {initial}")
+
+        member.expect_error({"type": f"{DOMAIN}/member_create", "name": "Nope"}, "unauthorized")
+
+        alice = admin.call(
+            {"type": f"{DOMAIN}/member_create", "name": "Alice", "icon": "mdi:account", "color": "#aabbcc"}
+        )
+        alice_id = alice.get("id")
+        if not isinstance(alice_id, str) or alice.get("archived") is not False or alice.get("name") != "Alice":
+            fail(f"Member create failed: {alice}")
+        members = admin.call({"type": f"{DOMAIN}/members"})
+        if len(members.get("members", [])) != 1 or members.get("last_member_id") is not None:
+            fail(f"Members command did not reflect the created member: {members}")
+
+        admin.expect_error({"type": f"{DOMAIN}/member_create", "name": "alice"}, "invalid_task")
+
+        icon_task = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "Member icon task",
+                "recurrence": {"type": "interval", "days": 7},
+                "due_at": "2030-01-02T09:00:00+00:00",
+                "icon": "mdi:pot",
+            }
+        )
+        icon_id = icon_task["id"]
+        listed = by_id(list_tasks(admin), icon_id)
+        if listed.get("display_icon") != "mdi:pot":
+            fail(f"display_icon missing or wrong: {listed}")
+
+        member.expect_error({"type": f"{DOMAIN}/complete", "task_id": icon_id}, "invalid_task")
+        member.expect_error(
+            {"type": f"{DOMAIN}/complete", "task_id": icon_id, "member_id": "no-such-member"}, "invalid_task"
+        )
+
+        done = member.call({"type": f"{DOMAIN}/complete", "task_id": icon_id, "member_id": alice_id})
+        undo_token = done.get("undo_token")
+        if not isinstance(undo_token, str) or done["history"][-1].get("member_id") != alice_id:
+            fail(f"Member completion did not record the member and a token: {done}")
+        members = admin.call({"type": f"{DOMAIN}/members"})
+        if members.get("last_member_id") != alice_id:
+            fail(f"last_member_id not updated: {members}")
+
+        restored = member.call({"type": f"{DOMAIN}/undo", "undo_token": undo_token})
+        if restored.get("id") != icon_id or restored.get("history", [{}]) != []:
+            fail(f"Undo did not restore the task: {restored}")
+        member.expect_error({"type": f"{DOMAIN}/undo", "undo_token": undo_token}, "invalid_task")
+        members = admin.call({"type": f"{DOMAIN}/members"})
+        if members.get("last_member_id") is not None:
+            fail(f"Undo did not restore last_member_id: {members}")
+
+        done2 = admin.call({"type": f"{DOMAIN}/complete", "task_id": icon_id, "member_id": alice_id})
+        token2 = done2.get("undo_token")
+        member.expect_error({"type": f"{DOMAIN}/undo", "undo_token": token2}, "unauthorized")
+        admin.call({"type": f"{DOMAIN}/undo", "undo_token": token2})
+
+        until = (datetime.now(UTC) + timedelta(days=5)).replace(microsecond=0).isoformat()
+        postponed = member.call(
+            {"type": f"{DOMAIN}/postpone", "task_id": icon_id, "until": until, "member_id": alice_id}
+        )
+        if parse_time(postponed.get("due_at")) != parse_time(until):
+            fail(f"Postpone did not set due_at: {postponed}")
+        last = postponed["history"][-1]
+        if last.get("kind") != "postponed" or last.get("to_due") != until or last.get("member_id") != alice_id:
+            fail(f"Postpone history entry is wrong: {last}")
+        if postponed.get("last_completed_at") is not None:
+            fail(f"Postpone must not count as a completion: {postponed}")
+        member.call({"type": f"{DOMAIN}/undo", "undo_token": postponed.get("undo_token")})
+
+        # Leave a completion by the member so last_member_id persists to the restart check.
+        member.call({"type": f"{DOMAIN}/complete", "task_id": icon_id, "member_id": alice_id})
+        print("Household members, member completion, undo, postpone and display_icon verified.")
+        return alice_id, icon_id
+    finally:
+        member.close()
+        admin.close()
+
+
 def exercise_runtime(token: str) -> None:
     admin = HomeAssistantWebSocket(token)
     try:
@@ -1483,6 +1570,7 @@ def exercise_runtime(token: str) -> None:
     exercise_member_permissions(member_token, member_id, ids)
     laundry_id = exercise_actions_and_sensor(token, member_token, member_id)
     trigger_ids = exercise_trigger_runtime(token, member_token)
+    household_member_id, household_icon_task = exercise_household_members(token, member_token)
 
     stored = read_store_file()
     stored_task = by_id(stored.get("data", {}).get("tasks", []), ids["interval"])
@@ -1531,6 +1619,16 @@ def exercise_runtime(token: str) -> None:
         }
         if len(active.get("kitchen-hood-filter", [])) != 2:
             fail(f"Catalog active links are wrong after restart: {active}")
+
+        members = persisted.call({"type": f"{DOMAIN}/members"})
+        stored_members = members.get("members", [])
+        if not any(member.get("id") == household_member_id and member.get("name") == "Alice" for member in stored_members):
+            fail(f"Household members did not survive restart: {members}")
+        if members.get("last_member_id") != household_member_id:
+            fail(f"last_member_id did not survive restart: {members}")
+        icon_task = by_id(list_tasks(persisted), household_icon_task)
+        if icon_task.get("display_icon") != "mdi:pot":
+            fail(f"display_icon did not survive restart: {icon_task}")
 
         persisted.call({"type": f"{DOMAIN}/delete", "task_id": ids["interval"]})
         if any(task.get("id") == ids["interval"] for task in list_tasks(persisted)):
