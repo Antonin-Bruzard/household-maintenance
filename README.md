@@ -40,6 +40,10 @@ The panel and the card refresh after every change through the `household_mainten
 
 A GitHub Release is not required for a HACS custom repository. This integration is not submitted to the default HACS catalog.
 
+## Sidebar entry
+
+The **Maintenance** entry in the Home Assistant sidebar can be renamed and given another icon from **Settings → Devices & services → Household Maintenance → Configure**. Set the name (1 to 40 characters, spaces at the start and end are removed) and pick an icon; the change applies to the sidebar immediately, without restarting Home Assistant, and is kept across restarts. The panel's address (`/household-maintenance`) does not change.
+
 ## Lovelace card
 
 The integration loads the card automatically on every dashboard, in storage and YAML mode alike: no Lovelace resource is needed.
