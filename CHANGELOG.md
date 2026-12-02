@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.3.2] - 2026-12-02
+
+### Fixes
+- Fixed: the Lovelace card stayed on "Loading…" when a task used a recurrence.
+
 ## [1.3.1] - 2026-12-02
 
 ### Fixes
