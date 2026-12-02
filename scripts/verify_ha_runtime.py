@@ -277,18 +277,50 @@ def get_text(path: str, token: str) -> str:
         fail(f"Static resource unavailable at {path}: HTTP {exc.code}")
 
 
-def wait_for_home_assistant() -> None:
+def _get_http(path: str, token: str | None = None) -> tuple[int | None, str]:
+    """Return ``(status, body)``; ``status`` is None when no HTTP response came back.
+
+    An HTTP error (such as the 404 of ``/api/onboarding`` once onboarding is
+    complete) is a valid response from a running server, not a connection
+    failure.
+    """
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{BASE_URL}{path}", headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, response.read().decode(errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
+    except (OSError, urllib.error.URLError, TimeoutError):
+        return None, ""
+
+
+def wait_for_home_assistant(token: str | None = None) -> None:
+    """Wait for HTTP, then (when a token exists) for the authenticated API.
+
+    ``/api/onboarding`` answers 200 while onboarding is active but the view is
+    no longer registered once every step is done, so a 404 still proves the
+    HTTP server is up. The authenticated ``/api/`` call then proves the API is
+    fully ready after a restart.
+    """
     deadline = time.monotonic() + 300
+    last = "no response"
     while time.monotonic() < deadline:
-        try:
-            request = urllib.request.Request(f"{BASE_URL}/api/onboarding")
-            with urllib.request.urlopen(request, timeout=5) as response:
-                if response.status == 200:
-                    print("Home Assistant API is ready.")
-                    return
-        except (OSError, urllib.error.URLError, TimeoutError):
-            time.sleep(2)
-    fail("Home Assistant did not become ready within five minutes")
+        status, _ = _get_http("/api/onboarding")
+        if status is not None:
+            last = f"/api/onboarding HTTP {status}"
+            if token is None:
+                print("Home Assistant HTTP server is ready.")
+                return
+            api_status, body = _get_http("/api/", token)
+            if api_status == 200 and "API running." in body:
+                print("Home Assistant API is ready.")
+                return
+            last = f"{last}; /api/ HTTP {api_status} ({body[:80]!r})"
+        time.sleep(2)
+    fail(f"Home Assistant did not become ready within five minutes (last status: {last})")
 
 
 def onboard_admin() -> str:
@@ -1082,7 +1114,7 @@ def assert_v2_migration(token: str) -> None:
     """Load a version 2 store after a restart and check the v2 -> v5 migration."""
     write_store_in_container(V2_STORE)
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
-    wait_for_home_assistant()
+    wait_for_home_assistant(token)
     ws = HomeAssistantWebSocket(token)
     try:
         wait_for_integration(ws)
@@ -1114,7 +1146,7 @@ def assert_v3_migration(token: str) -> None:
     """Load a version 3 store after a restart and check the v3 -> v5 migration."""
     write_store_in_container(V3_STORE)
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
-    wait_for_home_assistant()
+    wait_for_home_assistant(token)
     ws = HomeAssistantWebSocket(token)
     try:
         wait_for_integration(ws)
@@ -1337,7 +1369,7 @@ def exercise_runtime(token: str) -> None:
     print("Tasks and completion history were written to the Home Assistant Store.")
 
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
-    wait_for_home_assistant()
+    wait_for_home_assistant(token)
 
     persisted = HomeAssistantWebSocket(token)
     try:
