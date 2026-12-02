@@ -2573,6 +2573,77 @@
           ]
         }
       ]
+    },
+    {
+      "id": "outdoor-solar-panels-clean",
+      "revision": 1,
+      "retired": false,
+      "category": "outdoor",
+      "room_kinds": [],
+      "defaults": {
+        "title": "Nettoyer les panneaux solaires",
+        "description": null,
+        "recurrence": {
+          "type": "interval",
+          "days": 270
+        },
+        "advance_notice_days": 14,
+        "estimated_minutes": 45,
+        "effort": "medium",
+        "concrete_risk": true
+      },
+      "frequency": {
+        "min_days": 180,
+        "max_days": 360,
+        "reason": "Les fabricants conseillent de nettoyer quand la saleté devient visible et au moins une fois par an ; plus souvent en milieu pollué, poussiéreux ou riche en pollens. Une baisse de production est le signal pour intervenir.",
+        "basis": "usage"
+      },
+      "recommendations": {
+        "why": "La poussière, le pollen et les fientes réduisent la production des panneaux solaires.",
+        "steps": [
+          "Noter la production actuelle pour pouvoir comparer avant et après",
+          "Intervenir tôt le matin ou le soir, quand les panneaux sont froids",
+          "Rincer à l'eau douce, déminéralisée de préférence, avec une brosse souple",
+          "Laisser sécher à l'air libre et rincer les résidus tenaces à l'eau claire",
+          "Comparer la production avant et après le nettoyage"
+        ],
+        "materials": [
+          "Eau déminéralisée ou eau douce",
+          "Brosse souple ou éponge sur perche télescopique"
+        ],
+        "precautions": [
+          "Ne pas utiliser de nettoyeur haute pression, de produit abrasif ni de détergent acide ou basique",
+          "Ne pas toucher le câblage ni les connexions : un panneau endommagé peut présenter un risque de choc électrique, plus élevé quand il est mouillé",
+          "Pour des panneaux en hauteur ou sur un toit, faire appel à un professionnel : porter un harnais, utiliser une échelle stable et ne jamais marcher sur les panneaux",
+          "Respecter la notice du fabricant pour ne pas perdre la garantie"
+        ]
+      },
+      "sources": [
+        {
+          "title": "Comment nettoyer ses panneaux solaires (EDF solutions solaires)",
+          "url": "https://www.edf-solutions-solaires.com/guide-solaire/comment-nettoyer-des-panneaux-solaires/",
+          "covers": [
+            "frequency",
+            "steps",
+            "precautions"
+          ]
+        },
+        {
+          "title": "Quick guide to cleaning solar panels (REC)",
+          "url": "https://www.recgroup.com/sites/default/files/documents/quick_guide_cleaning_en.pdf",
+          "covers": [
+            "steps",
+            "precautions"
+          ]
+        },
+        {
+          "title": "Safe use of ladders and stepladders (Health and Safety Executive)",
+          "url": "https://www.hse.gov.uk/work-at-height/ladders/when-how-to-use-ladders-safely.htm",
+          "covers": [
+            "precautions"
+          ]
+        }
+      ]
     }
   ]
 }
