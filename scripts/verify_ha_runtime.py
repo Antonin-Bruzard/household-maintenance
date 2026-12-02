@@ -7,7 +7,7 @@ Usage:
 
 The workflow starts an isolated container with this repository copied to
 /config/custom_components. ``--seed-v1-store`` first writes a non-empty
-version 1 task store so the run proves the v1 -> v4 Store migration. It also
+version 1 task store so the run proves the v1 -> v5 Store migration. It also
 writes two throwaway automations that call the ``household_maintenance``
 actions when a CI event fires, so the run proves the user-less automation
 path of the actions, and copies the small test task catalog of
@@ -32,7 +32,7 @@ and the non-admin member (languages, retired flag, no ``sources``, the
 invalid item creates nothing, that non-admin users cannot activate, the
 ``last_done_at`` change of ``update``, and that catalog-linked tasks survive a
 restart. Finally it writes a version 2 store into the running container,
-restarts it and checks the v2 -> v4 migration.
+restarts it and checks the v2 -> v5 migration.
 
 It also opens the integration options flow and customises the sidebar panel
 name and icon, checks that the panel changes without a restart, refuses an
@@ -68,8 +68,11 @@ DOMAIN = "household_maintenance"
 PANEL_PATH = "household-maintenance"
 SIDEBAR_TITLE = "Tâches maison"
 SIDEBAR_ICON = "mdi:hammer"
-STORAGE_VERSION = 4
+STORAGE_VERSION = 5
 REPO_ROOT = Path(__file__).resolve().parents[1]
+MANIFEST_VERSION = json.loads(
+    (REPO_ROOT / "custom_components" / DOMAIN / "manifest.json").read_text(encoding="utf-8")
+)["version"]
 TEST_CATALOG = REPO_ROOT / "tests" / "fixtures" / "catalog"
 CI_CATALOG_DIR = CONFIG_DIR / "custom_components" / DOMAIN / "catalog"
 TEST_CATALOG_IDS = [
@@ -85,8 +88,11 @@ TEST_CATALOG_IDS = [
 EVENT_UPDATED = f"{DOMAIN}_updated"
 SENSOR_ENTITY = f"sensor.{DOMAIN}_due"
 SENSOR_TASK_FIELDS = ("id", "title", "status", "due_at", "area_id", "estimated_minutes", "concrete_risk")
+STATE_ENTITY = "input_boolean.hm_ci_wake"
+POWER_ENTITY = "input_number.hm_ci_power"
 CI_TRIGGER_EVENT = f"{DOMAIN}_ci_trigger"
 CI_COMPLETE_EVENT = f"{DOMAIN}_ci_complete"
+CI_AUTOMATION_IDS = ("household_maintenance_ci_trigger", "household_maintenance_ci_complete")
 CONFIGURATION_FILE = CONFIG_DIR / "configuration.yaml"
 AUTOMATIONS_FILE = CONFIG_DIR / "automations.yaml"
 # Classic automation syntax, accepted by Home Assistant 2024.7 and later.
@@ -111,6 +117,19 @@ CI_AUTOMATIONS = f"""- id: household_maintenance_ci_trigger
       data:
         task_id: "{{{{ trigger.event.data.task_id }}}}"
 """
+CI_HELPERS = f"""
+input_boolean:
+  hm_ci_wake:
+    name: CI trigger entity
+input_number:
+  hm_ci_power:
+    name: CI simulated power
+    min: 0
+    max: 1000
+    step: 1
+    unit_of_measurement: W
+"""
+
 MEMBER_USERNAME = "ci-member"
 MEMBER_PASSWORD = "ci-only-member-password-not-a-secret"
 
@@ -153,7 +172,7 @@ V1_STORE = {
 
 
 # A non-empty store as written by the version 2 integration (1.0.x), loaded
-# to prove the v2 -> v4 migration.
+# to prove the v2 -> v5 migration.
 V2_STORE = {
     "version": 2,
     "minor_version": 1,
@@ -182,7 +201,7 @@ V2_STORE = {
 }
 
 # A non-empty store as written by the version 3 integration (with catalog
-# links and declared history), loaded last to prove the v3 -> v4 no-op migration.
+# links and declared history), loaded last to prove the v3 -> v5 migration.
 V3_STORE = {
     "version": 3,
     "minor_version": 1,
@@ -259,18 +278,50 @@ def get_text(path: str, token: str) -> str:
         fail(f"Static resource unavailable at {path}: HTTP {exc.code}")
 
 
-def wait_for_home_assistant() -> None:
+def _get_http(path: str, token: str | None = None) -> tuple[int | None, str]:
+    """Return ``(status, body)``; ``status`` is None when no HTTP response came back.
+
+    An HTTP error (such as the 404 of ``/api/onboarding`` once onboarding is
+    complete) is a valid response from a running server, not a connection
+    failure.
+    """
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{BASE_URL}{path}", headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, response.read().decode(errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
+    except (OSError, urllib.error.URLError, TimeoutError):
+        return None, ""
+
+
+def wait_for_home_assistant(token: str | None = None) -> None:
+    """Wait for HTTP, then (when a token exists) for the authenticated API.
+
+    ``/api/onboarding`` answers 200 while onboarding is active but the view is
+    no longer registered once every step is done, so a 404 still proves the
+    HTTP server is up. The authenticated ``/api/`` call then proves the API is
+    fully ready after a restart.
+    """
     deadline = time.monotonic() + 300
+    last = "no response"
     while time.monotonic() < deadline:
-        try:
-            request = urllib.request.Request(f"{BASE_URL}/api/onboarding")
-            with urllib.request.urlopen(request, timeout=5) as response:
-                if response.status == 200:
-                    print("Home Assistant API is ready.")
-                    return
-        except (OSError, urllib.error.URLError, TimeoutError):
-            time.sleep(2)
-    fail("Home Assistant did not become ready within five minutes")
+        status, _ = _get_http("/api/onboarding")
+        if status is not None:
+            last = f"/api/onboarding HTTP {status}"
+            if token is None:
+                print("Home Assistant HTTP server is ready.")
+                return
+            api_status, body = _get_http("/api/", token)
+            if api_status == 200 and "API running." in body:
+                print("Home Assistant API is ready.")
+                return
+            last = f"{last}; /api/ HTTP {api_status} ({body[:80]!r})"
+        time.sleep(2)
+    fail(f"Home Assistant did not become ready within five minutes (last status: {last})")
 
 
 def onboard_admin() -> str:
@@ -297,6 +348,15 @@ def onboard_admin() -> str:
     # Complete the core-config onboarding stage so this is a normal initialized
     # Core instance, while deliberately leaving all optional cloud features off.
     request_json("/api/onboarding/core_config", {}, token)
+    # Finish the remaining onboarding steps too. Until every step is done,
+    # IndexView redirects "/" to /onboarding.html and the app index (which is
+    # where add_extra_js_url URLs are rendered) is not reachable.
+    request_json(
+        "/api/onboarding/integration",
+        {"client_id": CLIENT_ID, "redirect_uri": CLIENT_ID},
+        token,
+    )
+    request_json("/api/onboarding/analytics", {}, token)
     print("Created a local disposable Home Assistant administrator.")
     return token
 
@@ -330,6 +390,9 @@ class HomeAssistantWebSocket:
         while True:
             message = self._recv()
             if message.get("type") == "event":
+                # Buffer events that arrive while we wait for the result so
+                # wait_for_event can consume them afterwards instead of losing
+                # them to the result message.
                 self.events.append(message)
                 continue
             if message.get("id") != request_id:
@@ -340,7 +403,16 @@ class HomeAssistantWebSocket:
                 fail(f"WebSocket command {command['type']} failed: {message}")
             return message.get("result", {})
 
-    def wait_for_event(self, event_type: str = EVENT_UPDATED, timeout: float = 10) -> dict[str, Any]:
+    def subscribe(self, event_type: str = EVENT_UPDATED) -> None:
+        """Subscribe to an event and block until the subscription is confirmed.
+
+        ``call`` only returns once the ``subscribe_events`` result arrives,
+        and Home Assistant registers the listener before sending that result,
+        so no mutation performed afterwards can outrun this subscription.
+        """
+        self.call({"type": "subscribe_events", "event_type": event_type})
+
+    def wait_for_event(self, event_type: str = EVENT_UPDATED, timeout: float = 20) -> dict[str, Any]:
         """Consume and return the first buffered or incoming event of a type."""
         deadline = time.monotonic() + timeout
         try:
@@ -352,12 +424,16 @@ class HomeAssistantWebSocket:
                 try:
                     message = self._recv()
                 except websocket.WebSocketTimeoutException:
-                    break
+                    continue
                 if message.get("type") == "event":
                     self.events.append(message)
         finally:
             self._socket.settimeout(20)
-        fail(f"Did not receive {event_type} after mutation")
+        received = [
+            (event.get("event", {}).get("event_type"), event.get("event", {}).get("data"))
+            for event in self.events
+        ]
+        fail(f"Did not receive {event_type} after mutation; received {received or 'no events'}")
 
     def expect_error(self, command: dict[str, Any], code: str) -> None:
         error = self.call(command, allow_error=True).get("_error")
@@ -431,12 +507,38 @@ def assert_static_assets(token: str) -> None:
 
 
 
+def assert_versioned_frontend(token: str, ws: HomeAssistantWebSocket) -> None:
+    """Both frontend URLs must carry ?v=<manifest version> to bust caches."""
+    panel_url = f"/household_maintenance/panel.js?v={MANIFEST_VERSION}"
+    card_url = f"/household_maintenance/household-maintenance-card.js?v={MANIFEST_VERSION}"
+    panels = ws.call({"type": "get_panels"})
+    panel = panels.get(PANEL_PATH)
+    if not panel:
+        fail(f"Panel {PANEL_PATH} is not registered: {panels}")
+    custom = (panel.get("config") or {}).get("_panel_custom") or {}
+    if custom.get("module_url") != panel_url:
+        fail(f"Panel module URL is not versioned: {custom.get('module_url')!r} != {panel_url!r}")
+    index = get_text("/", token)
+    if card_url not in index:
+        on_onboarding = "onboarding" in index.lower()
+        fail(
+            f"The extra JS URL served to the frontend is not versioned: {card_url!r} "
+            f"missing from index (onboarding page: {on_onboarding})"
+        )
+    # The query string must not break the static file serving.
+    get_text(panel_url, token)
+    get_text(card_url, token)
+    print(f"Panel and card URLs carry the manifest version (v={MANIFEST_VERSION}).")
+
+
 def seed_v1_store() -> None:
     """Write a non-empty version 1 store and the CI automations before Home Assistant starts."""
     STORE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STORE_FILE.write_text(json.dumps(V1_STORE, indent=2) + "\n", encoding="utf-8")
     print(f"Seeded a version 1 store with {len(V1_STORE['data']['tasks'])} tasks.")
     configuration = CONFIGURATION_FILE.read_text(encoding="utf-8") if CONFIGURATION_FILE.is_file() else "default_config:\n"
+    if "hm_ci_wake" not in configuration:
+        configuration = configuration.rstrip("\n") + "\n" + CI_HELPERS
     if "automation:" not in configuration:
         configuration = configuration.rstrip("\n") + "\nautomation: !include automations.yaml\n"
     CONFIGURATION_FILE.write_text(configuration, encoding="utf-8")
@@ -606,6 +708,15 @@ def exercise_admin_contract(admin: HomeAssistantWebSocket, member_id: str, area_
     if fired.get("status") != "due_today" or not fired.get("due_at"):
         fail(f"Trigger did not make the task due: {fired}")
     admin.expect_error({"type": f"{DOMAIN}/trigger", "task_id": interval["id"]}, "invalid_task")
+    admin.expect_error(
+        {
+            "type": f"{DOMAIN}/create",
+            "title": "Invalid trigger",
+            "recurrence": {"type": "triggered"},
+            "trigger": {"type": "state", "entity_id": "input_boolean.no_such_entity", "to": "on"},
+        },
+        "invalid_task",
+    )
 
     once = admin.call({"type": f"{DOMAIN}/create", "title": "Fix wardrobe hinge", "recurrence": {"type": "once"}})
     if once.get("status") != "unscheduled":
@@ -669,6 +780,14 @@ def exercise_member_permissions(member_token: str, member_id: str, ids: dict[str
         )
         member.expect_error({"type": f"{DOMAIN}/delete", "task_id": ids["interval"]}, "unauthorized")
         member.expect_error({"type": f"{DOMAIN}/trigger", "task_id": ids["triggered"]}, "unauthorized")
+        member.expect_error(
+            {
+                "type": f"{DOMAIN}/update",
+                "task_id": ids["triggered"],
+                "changes": {"trigger": {"type": "state", "entity_id": STATE_ENTITY, "to": "on"}},
+            },
+            "unauthorized",
+        )
     finally:
         member.close()
     print("Non-admin member can list and complete, and is refused create/update/delete/trigger.")
@@ -731,6 +850,31 @@ def wait_for_sensor(ws: HomeAssistantWebSocket, description: str, condition=None
     fail(f"{SENSOR_ENTITY} does not reflect {description}: got {state}, expected state/tasks {expected}")
 
 
+def wait_for_ci_automations(ws: HomeAssistantWebSocket) -> None:
+    """Wait for the seeded CI automations to be loaded and enabled.
+
+    Home Assistant can answer the HTTP API and the WebSocket before the
+    automations are set up, especially on a freshly started or restarted
+    container, so a CI event fired too early is silently dropped. Wait for the
+    ``automation.*`` entities to exist and be ``on`` before firing their events.
+    """
+    deadline = time.monotonic() + 60
+    states: dict[str, str] = {}
+    while time.monotonic() < deadline:
+        registry = ws.call({"type": "config/entity_registry/list"})
+        entity_ids = [
+            entry["entity_id"]
+            for entry in registry
+            if entry.get("platform") == "automation" and entry.get("unique_id") in CI_AUTOMATION_IDS
+        ]
+        states = {state["entity_id"]: state.get("state") for state in ws.call({"type": "get_states"})}
+        if len(entity_ids) == 2 and all(states.get(entity_id) == "on" for entity_id in entity_ids):
+            print(f"CI automations loaded: {', '.join(sorted(entity_ids))}")
+            return
+        time.sleep(1)
+    fail(f"CI automations not loaded: states = {states}")
+
+
 def wait_for_task(ws: HomeAssistantWebSocket, task_id: str, condition, description: str, timeout: float = 15) -> dict[str, Any]:
     deadline = time.monotonic() + timeout
     task: dict[str, Any] = {}
@@ -753,7 +897,7 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
     admin = HomeAssistantWebSocket(token)
     member = HomeAssistantWebSocket(member_token)
     try:
-        admin.call({"type": "subscribe_events", "event_type": EVENT_UPDATED})
+        admin.subscribe()
         services = admin.call({"type": "get_services"}).get(DOMAIN, {})
         for name in ("trigger", "complete"):
             if name not in services:
@@ -793,6 +937,7 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
         print("Actions refuse a non-admin trigger, unknown task ids and invalid values.")
 
         # An automation (no user in its context) may trigger.
+        wait_for_ci_automations(admin)
         admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": laundry_id}})
         assert_event(admin, "trigger", laundry_id)
         fired = wait_for_task(admin, laundry_id, lambda task: task.get("status") == "due_today", "due_today after the automation")
@@ -827,8 +972,10 @@ def exercise_actions_and_sensor(token: str, member_token: str, member_id: str) -
         )
 
         # An automation completes with a null user.
+        wait_for_ci_automations(admin)
         admin.call({"type": "fire_event", "event_type": CI_TRIGGER_EVENT, "event_data": {"task_id": laundry_id}})
         assert_event(admin, "trigger", laundry_id)
+        wait_for_ci_automations(admin)
         admin.call({"type": "fire_event", "event_type": CI_COMPLETE_EVENT, "event_data": {"task_id": laundry_id}})
         assert_event(admin, "complete", laundry_id)
         done = wait_for_task(admin, laundry_id, lambda task: len(task.get("history", [])) == 2, "a second history entry")
@@ -1009,10 +1156,10 @@ def write_store_in_container(payload: dict[str, Any]) -> None:
 
 
 def assert_v2_migration(token: str) -> None:
-    """Load a version 2 store after a restart and check the v2 -> v4 migration."""
+    """Load a version 2 store after a restart and check the v2 -> v5 migration."""
     write_store_in_container(V2_STORE)
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
-    wait_for_home_assistant()
+    wait_for_home_assistant(token)
     ws = HomeAssistantWebSocket(token)
     try:
         wait_for_integration(ws)
@@ -1034,17 +1181,17 @@ def assert_v2_migration(token: str) -> None:
         if stored.get("data", {}).get("tasks", [{}])[0].get("history", [{}])[0].get("declared") is not False:
             fail(f"Stored v3 history lacks declared: {stored}")
         if len(ws.call({"type": f"{DOMAIN}/catalog"}).get("templates", [])) != len(TEST_CATALOG_IDS):
-            fail("Catalog is not loaded after the v2 -> v4 restart")
+            fail("Catalog is not loaded after the v2 -> v5 restart")
     finally:
         ws.close()
     print(f"Version 2 store was migrated to version {STORAGE_VERSION} on load.")
 
 
 def assert_v3_migration(token: str) -> None:
-    """Load a version 3 store after a restart and check the v3 -> v4 no-op migration."""
+    """Load a version 3 store after a restart and check the v3 -> v5 migration."""
     write_store_in_container(V3_STORE)
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
-    wait_for_home_assistant()
+    wait_for_home_assistant(token)
     ws = HomeAssistantWebSocket(token)
     try:
         wait_for_integration(ws)
@@ -1053,11 +1200,11 @@ def assert_v3_migration(token: str) -> None:
             fail(f"The seeded version 3 store was not loaded: {tasks}")
         gutters = tasks[0]
         if gutters.get("recurrence") != {"type": "interval", "days": 30} or gutters.get("anchor") is not None:
-            fail(f"v3 task fields changed during the v3 -> v4 migration: {gutters}")
+            fail(f"v3 task fields changed during the v3 -> v5 migration: {gutters}")
         if gutters.get("history") != [
             {"completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 20, "user_id": None, "declared": True}
         ]:
-            fail(f"v3 declared history changed during the v3 -> v4 migration: {gutters}")
+            fail(f"v3 declared history changed during the v3 -> v5 migration: {gutters}")
         stored = read_store_file()
         if stored.get("version") != STORAGE_VERSION:
             fail(f"Store file was not rewritten as version {STORAGE_VERSION}: version={stored.get('version')}")
@@ -1119,12 +1266,131 @@ def exercise_sidebar_options(token: str, admin: HomeAssistantWebSocket) -> None:
     print("Sidebar name and icon are customised from the options flow and applied without a restart.")
 
 
+def call_service(ws: HomeAssistantWebSocket, domain: str, service: str, data: dict[str, Any]) -> dict[str, Any]:
+    return ws.call({"type": "call_service", "domain": domain, "service": service, "service_data": data})
+
+
+def set_wake(ws: HomeAssistantWebSocket, on: bool) -> None:
+    call_service(ws, "input_boolean", "turn_on" if on else "turn_off", {"entity_id": STATE_ENTITY})
+
+
+def set_power(ws: HomeAssistantWebSocket, value: float) -> None:
+    call_service(ws, "input_number", "set_value", {"entity_id": POWER_ENTITY, "value": value})
+
+
+def wait_for_trigger_phase(
+    ws: HomeAssistantWebSocket, task_id: str, phase: str, description: str, timeout: float = 15
+) -> dict[str, Any]:
+    return wait_for_task(
+        ws,
+        task_id,
+        lambda task: (task.get("trigger_state") or {}).get("phase") == phase,
+        description,
+        timeout,
+    )
+
+
+def exercise_trigger_runtime(token: str, member_token: str) -> dict[str, str]:
+    """Drive the state and cycle_end triggers through their real entities."""
+    admin = HomeAssistantWebSocket(token)
+    member = HomeAssistantWebSocket(member_token)
+    try:
+        set_wake(admin, False)
+        set_power(admin, 0)
+        time.sleep(1)
+
+        state_task = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI state trigger",
+                "recurrence": {"type": "triggered"},
+                "trigger": {"type": "state", "entity_id": STATE_ENTITY, "to": "on"},
+            }
+        )
+        set_wake(admin, True)
+        wait_for_task(admin, state_task["id"], lambda task: task.get("status") == "due_today", "state trigger")
+        print("A state trigger wakes its task when the linked input_boolean turns on.")
+
+        # An entity already in the target state at subscription time is only a baseline.
+        already = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI already-on state trigger",
+                "recurrence": {"type": "triggered"},
+                "trigger": {"type": "state", "entity_id": STATE_ENTITY, "to": "on"},
+            }
+        )
+        time.sleep(1)
+        if by_id(list_tasks(admin), already["id"]).get("status") != "dormant":
+            fail("A state trigger fired on subscription instead of waiting for a transition")
+        set_wake(admin, False)
+        time.sleep(0.5)
+        set_wake(admin, True)
+        wait_for_task(admin, already["id"], lambda task: task.get("status") == "due_today", "state transition")
+        print("A state trigger ignores the startup value and fires on the next transition.")
+
+        cycle = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI cycle trigger",
+                "recurrence": {"type": "triggered"},
+                "trigger": {
+                    "type": "cycle_end",
+                    "entity_id": POWER_ENTITY,
+                    "start_above_w": 10,
+                    "start_for_min": 0,
+                    "end_below_w": 3,
+                    "end_for_min": 0,
+                },
+            }
+        )
+        set_power(admin, 50)
+        wait_for_trigger_phase(admin, cycle["id"], "started", "a cycle start")
+        set_power(admin, 1)
+        wait_for_task(admin, cycle["id"], lambda task: task.get("status") == "due_today", "a cycle end trigger")
+        print("A cycle_end trigger starts above the threshold and fires when the power drops below it.")
+
+        persist = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI persisted cycle",
+                "recurrence": {"type": "triggered"},
+                "trigger": {
+                    "type": "cycle_end",
+                    "entity_id": POWER_ENTITY,
+                    "start_above_w": 10,
+                    "start_for_min": 0,
+                    "end_below_w": 3,
+                    "end_for_min": 10,
+                },
+            }
+        )
+        set_power(admin, 50)
+        wait_for_trigger_phase(admin, persist["id"], "started", "a persisted cycle start")
+        print("A cycle is left in its started phase for the restart check.")
+
+        member.expect_error(
+            {
+                "type": f"{DOMAIN}/update",
+                "task_id": cycle["id"],
+                "changes": {"trigger": {"type": "state", "entity_id": STATE_ENTITY, "to": "on"}},
+            },
+            "unauthorized",
+        )
+        print("A non-admin member cannot set or change a trigger.")
+        return {"state": state_task["id"], "already": already["id"], "cycle": cycle["id"], "persist": persist["id"]}
+    finally:
+        member.close()
+        admin.close()
+
+
 def exercise_runtime(token: str) -> None:
     admin = HomeAssistantWebSocket(token)
     try:
-        admin.call({"type": "subscribe_events", "event_type": EVENT_UPDATED})
+        admin.subscribe()
         configure_integration(token, admin)
         assert_static_assets(token)
+        assert_versioned_frontend(token, admin)
         assert_v1_migration(admin)
         area = admin.call({"type": "config/area_registry/create", "name": "CI Kitchen"})
         area_id = area.get("area_id")
@@ -1139,6 +1405,7 @@ def exercise_runtime(token: str) -> None:
 
     exercise_member_permissions(member_token, member_id, ids)
     laundry_id = exercise_actions_and_sensor(token, member_token, member_id)
+    trigger_ids = exercise_trigger_runtime(token, member_token)
 
     stored = read_store_file()
     stored_task = by_id(stored.get("data", {}).get("tasks", []), ids["interval"])
@@ -1147,7 +1414,7 @@ def exercise_runtime(token: str) -> None:
     print("Tasks and completion history were written to the Home Assistant Store.")
 
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
-    wait_for_home_assistant()
+    wait_for_home_assistant(token)
 
     persisted = HomeAssistantWebSocket(token)
     try:
@@ -1172,6 +1439,9 @@ def exercise_runtime(token: str) -> None:
         laundry = by_id(list_tasks(persisted, status="dormant"), laundry_id)
         if [entry.get("user_id") for entry in laundry.get("history", [])] != [member_id, None]:
             fail(f"Action completion history did not survive restart: {laundry}")
+        persisted_cycle = by_id(tasks, trigger_ids["persist"])
+        if (persisted_cycle.get("trigger_state") or {}).get("phase") != "started":
+            fail(f"Trigger phase did not survive restart: {persisted_cycle}")
         wait_for_sensor(persisted, "the task list after restart", timeout=60)
         hood = by_id(tasks, catalog_ids["hood_declared"])
         if hood.get("template_id") != "kitchen-hood-filter" or [entry.get("declared") for entry in hood.get("history", [])] != [True]:

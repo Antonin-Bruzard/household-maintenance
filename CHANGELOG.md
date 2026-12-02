@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-02
+
+### Features
+- **Trigger a task from an entity.** A task with the **On trigger** recurrence can now be linked to a Home Assistant entity, without writing an automation.
+  - **State**: the task wakes up when an entity switches to a chosen value (for example an `input_boolean` turning `on`). Only a real change counts; an entity already in that state when Home Assistant starts does not trigger the task.
+  - **Cycle end**: follow a power sensor through an appliance cycle. The task starts when the power stays above a threshold, then wakes up when it stays below the end threshold for the chosen duration. A washing machine, dishwasher or tumble dryer plug works this way.
+  - The entity is chosen with the native Home Assistant entity picker. Thresholds are bounded (0–100 000 W, 0–240 min) and the end threshold must be below the start threshold.
+- **Live trigger state.** Every household member sees "Linked to …" on the task, plus "Cycle running since HH:MM", "Waiting", "Entity unavailable" and the last trigger date. A cycle phase survives a Home Assistant restart, and an unavailable entity freezes it until a valid value returns.
+- **Catalog hints.** The dishwasher, laundry-hang and dryer-lint templates now pre-fill the trigger form with sensible cycle thresholds when activated.
+
+### Fixes
+- The panel and the Lovelace card URLs now include the integration version (`?v=…`), so browsers and the Home Assistant frontend service worker load the new files immediately after an update instead of a cached copy.
+
+### Other
+- The stored format is migrated automatically to version 5; no manual action is needed.
+- Documentation covers the new trigger fields, catalog hints and storage migration.
+
 ## [1.3.2] - 2026-12-02
 
 ### Fixes

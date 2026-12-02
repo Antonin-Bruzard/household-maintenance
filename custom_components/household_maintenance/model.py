@@ -1,4 +1,4 @@
-"""Pure task model for Household Maintenance (store schema version 4).
+"""Pure task model for Household Maintenance (store schema version 5).
 
 This module deliberately imports nothing from Home Assistant so it can be
 unit-tested on its own. Every time-dependent function takes ``now`` (a
@@ -72,11 +72,26 @@ _TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 YEAR_MIN = 2000
 YEAR_MAX = 2100
 
+# Entity trigger: a triggered task may be bound to one Home Assistant entity.
+TRIGGER_TYPE_STATE = "state"
+TRIGGER_TYPE_CYCLE_END = "cycle_end"
+TRIGGER_TYPES = (TRIGGER_TYPE_STATE, TRIGGER_TYPE_CYCLE_END)
+TRIGGER_ENTITY_MAX_LENGTH = 255
+TRIGGER_TO_MAX_LENGTH = 64
+TRIGGER_POWER_RANGE = (0, 100000)
+TRIGGER_MINUTES_RANGE = (0, 240)
+_ENTITY_ID_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+
+TRIGGER_PHASE_IDLE = "idle"
+TRIGGER_PHASE_STARTED = "started"
+TRIGGER_PHASES = (TRIGGER_PHASE_IDLE, TRIGGER_PHASE_STARTED)
+
 _FIELD_ORDER = (
     "title",
     "description",
     "area_id",
     "recurrence",
+    "trigger",
     "due_at",
     "advance_notice_days",
     "estimated_minutes",
@@ -98,6 +113,7 @@ ACTIVATION_FIELDS = frozenset(
         "last_done_at",
         "recurrence_days",
         "recurrence",
+        "trigger",
         "title",
         "estimated_minutes",
         "assignees",
@@ -110,6 +126,7 @@ SIDEBAR_TITLE_MAX_LENGTH = 40
 
 _DEFAULTS: dict[str, Any] = {
     "description": None,
+    "trigger": None,
     "area_id": None,
     "due_at": None,
     "advance_notice_days": DEFAULT_ADVANCE_NOTICE_DAYS,
@@ -333,6 +350,269 @@ def validate_recurrence(value: Any) -> dict[str, Any]:
     return {"type": kind}
 
 
+def _validate_entity_id(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > TRIGGER_ENTITY_MAX_LENGTH:
+        raise ValueError(f"entity_id must be a domain.object string of at most {TRIGGER_ENTITY_MAX_LENGTH} characters")
+    if not _ENTITY_ID_PATTERN.fullmatch(value):
+        raise ValueError("entity_id must be a valid domain.object entity id")
+    return value
+
+
+def _validate_power(value: Any, field: str) -> float | int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a number")
+    if value != value or value in (float("inf"), float("-inf")):
+        raise ValueError(f"{field} must be a finite number")
+    low, high = TRIGGER_POWER_RANGE
+    if not low <= value <= high:
+        raise ValueError(f"{field} must be between {low} and {high}")
+    return value
+
+
+def _validate_trigger_minutes(value: Any, field: str) -> int:
+    low, high = TRIGGER_MINUTES_RANGE
+    if not _is_int(value) or not low <= value <= high:
+        raise ValueError(f"{field} must be an integer between {low} and {high}")
+    return value
+
+
+def validate_trigger(value: Any) -> dict[str, Any] | None:
+    """Validate and normalise an optional entity trigger (E1, S17).
+
+    A trigger is ``None`` or one of:
+
+    * ``{"type": "state", "entity_id": ..., "to": ...}``
+    * ``{"type": "cycle_end", "entity_id": ..., "start_above_w": ...,
+      "start_for_min": ..., "end_below_w": ..., "end_for_min": ...}``
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("trigger must be an object or null")
+    kind = value.get("type")
+    if kind not in TRIGGER_TYPES:
+        raise ValueError("trigger type must be state or cycle_end")
+    if kind == TRIGGER_TYPE_STATE:
+        if set(value) != {"type", "entity_id", "to"}:
+            raise ValueError("state trigger accepts only type, entity_id and to")
+        to = value.get("to")
+        if not isinstance(to, str) or not 1 <= len(to) <= TRIGGER_TO_MAX_LENGTH:
+            raise ValueError(f"trigger to must be a string of 1 to {TRIGGER_TO_MAX_LENGTH} characters")
+        return {"type": kind, "entity_id": _validate_entity_id(value.get("entity_id")), "to": to}
+    if set(value) != {
+        "type",
+        "entity_id",
+        "start_above_w",
+        "start_for_min",
+        "end_below_w",
+        "end_for_min",
+    }:
+        raise ValueError(
+            "cycle_end trigger accepts only type, entity_id, start_above_w, start_for_min, end_below_w and end_for_min"
+        )
+    start_above = _validate_power(value.get("start_above_w"), "start_above_w")
+    end_below = _validate_power(value.get("end_below_w"), "end_below_w")
+    if end_below >= start_above:
+        raise ValueError("end_below_w must be lower than start_above_w")
+    return {
+        "type": kind,
+        "entity_id": _validate_entity_id(value.get("entity_id")),
+        "start_above_w": start_above,
+        "start_for_min": _validate_trigger_minutes(value.get("start_for_min"), "start_for_min"),
+        "end_below_w": end_below,
+        "end_for_min": _validate_trigger_minutes(value.get("end_for_min"), "end_for_min"),
+    }
+
+
+def default_trigger_state() -> dict[str, Any]:
+    """Return the idle trigger state stored with a task (E2)."""
+    return {
+        "phase": TRIGGER_PHASE_IDLE,
+        "since": None,
+        "pending_since": None,
+        "last_fired_at": None,
+        "unavailable": False,
+        "paused_since": None,
+        "last_value": None,
+    }
+
+
+def public_trigger_state(state: Any) -> dict[str, Any]:
+    """Return the read-only client projection of a stored trigger state."""
+    state = state if isinstance(state, dict) else {}
+    phase = state.get("phase")
+    if phase not in TRIGGER_PHASES:
+        phase = TRIGGER_PHASE_IDLE
+    return {
+        "phase": phase,
+        "since": state.get("since"),
+        "last_fired_at": state.get("last_fired_at"),
+        "unavailable": bool(state.get("unavailable")),
+    }
+
+
+def _parse_state_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return parse_datetime(value, "trigger_state")
+    except ValueError:
+        return None
+
+
+def _shift_timestamp(value: Any, delta: timedelta) -> Any:
+    parsed = _parse_state_timestamp(value)
+    return iso(parsed + delta) if parsed is not None else value
+
+
+def advance_trigger(
+    trigger: dict[str, Any],
+    state: Any,
+    value: Any,
+    *,
+    now: datetime,
+) -> tuple[dict[str, Any], bool]:
+    """Advance a trigger state machine one step; return ``(state, fired)``.
+
+    ``value`` is the new entity value: a string for a ``state`` trigger, a
+    number for ``cycle_end``, or ``None`` when the entity is unavailable,
+    unknown or (for ``cycle_end``) not numeric. An unavailable entity freezes
+    the state: nothing fires, nothing is cancelled, and elapsed durations do
+    not grow while it is unavailable (E2).
+    """
+    _require_aware(now)
+    previous = deepcopy(state) if isinstance(state, dict) else default_trigger_state()
+    result = {**default_trigger_state(), **previous}
+    if trigger["type"] == TRIGGER_TYPE_STATE:
+        if value is None:
+            # Forget the last value so a return to ``to`` counts as a new
+            # transition once the entity is available again.
+            if not result["unavailable"] or result["last_value"] is not None:
+                result["unavailable"] = True
+                result["last_value"] = None
+            return result, False
+        if result["unavailable"]:
+            result["unavailable"] = False
+        fired = value == trigger["to"] and result["last_value"] != trigger["to"]
+        result["last_value"] = value
+        if fired:
+            result["last_fired_at"] = iso(now)
+        return result, fired
+
+    # cycle_end -------------------------------------------------------------
+    if value is None:
+        if not result["unavailable"]:
+            result["unavailable"] = True
+            result["paused_since"] = iso(now)
+        return result, False
+
+    if result["unavailable"]:
+        paused_since = _parse_state_timestamp(result.get("paused_since"))
+        if paused_since is not None:
+            delta = now - paused_since
+            result["pending_since"] = _shift_timestamp(result.get("pending_since"), delta)
+        result["unavailable"] = False
+        result["paused_since"] = None
+
+    fired = False
+    try:
+        power = float(value)
+    except (TypeError, ValueError):
+        result["unavailable"] = True
+        result["paused_since"] = iso(now)
+        return result, False
+
+    start_above = trigger["start_above_w"]
+    end_below = trigger["end_below_w"]
+    start_for = timedelta(minutes=trigger["start_for_min"])
+    end_for = timedelta(minutes=trigger["end_for_min"])
+
+    if result["phase"] == TRIGGER_PHASE_IDLE:
+        if power > start_above:
+            if result.get("pending_since") is None:
+                result["pending_since"] = iso(now)
+            pending = _parse_state_timestamp(result.get("pending_since"))
+            if pending is not None and now - pending >= start_for:
+                result["phase"] = TRIGGER_PHASE_STARTED
+                result["since"] = iso(now)
+                result["pending_since"] = None
+        else:
+            result["pending_since"] = None
+    else:
+        if power < end_below:
+            if result.get("pending_since") is None:
+                result["pending_since"] = iso(now)
+            pending = _parse_state_timestamp(result.get("pending_since"))
+            if pending is not None and now - pending >= end_for:
+                fired = True
+                result["phase"] = TRIGGER_PHASE_IDLE
+                result["since"] = None
+                result["pending_since"] = None
+                result["last_fired_at"] = iso(now)
+        else:
+            result["pending_since"] = None
+    return result, fired
+
+
+def prime_trigger(trigger: dict[str, Any], state: Any, value: Any, *, now: datetime) -> dict[str, Any]:
+    """Prepare a trigger state on (re)subscription without firing (E2).
+
+    A state trigger records the current value as its baseline, so an entity
+    that is already in the target state at start-up triggers nothing. A
+    ``cycle_end`` trigger keeps its persisted phase but restarts the pending
+    duration at the subscription time.
+    """
+    _require_aware(now)
+    result = {**default_trigger_state(), **(deepcopy(state) if isinstance(state, dict) else {})}
+    if trigger["type"] == TRIGGER_TYPE_STATE:
+        if value is None:
+            result["unavailable"] = True
+            result["last_value"] = None
+        else:
+            result["unavailable"] = False
+            result["last_value"] = value
+        return result
+
+    if value is None:
+        result["unavailable"] = True
+        result["paused_since"] = iso(now)
+        result["pending_since"] = None
+        return result
+
+    result["unavailable"] = False
+    result["paused_since"] = None
+    try:
+        power = float(value)
+    except (TypeError, ValueError):
+        result["unavailable"] = True
+        result["paused_since"] = iso(now)
+        return result
+    qualifies = (
+        power > trigger["start_above_w"]
+        if result["phase"] == TRIGGER_PHASE_IDLE
+        else power < trigger["end_below_w"]
+    )
+    result["pending_since"] = iso(now) if qualifies else None
+    return result
+
+
+def trigger_next_deadline(trigger: dict[str, Any], state: Any) -> datetime | None:
+    """Return when a pending cycle phase should next be evaluated, if any."""
+    if trigger["type"] != TRIGGER_TYPE_CYCLE_END or not isinstance(state, dict):
+        return None
+    if state.get("unavailable"):
+        return None
+    pending = _parse_state_timestamp(state.get("pending_since"))
+    if pending is None:
+        return None
+    minutes = (
+        trigger["start_for_min"]
+        if state.get("phase") == TRIGGER_PHASE_IDLE
+        else trigger["end_for_min"]
+    )
+    return pending + timedelta(minutes=minutes)
+
+
 def _validate_due_at(value: Any) -> str | None:
     if value is None:
         return None
@@ -396,6 +676,7 @@ def _normalise_fields(
     *,
     area_ids: Collection[str] | None,
     user_ids: Collection[str] | None,
+    entity_ids: Collection[str] | None,
 ) -> dict[str, Any]:
     """Validate a merged candidate.
 
@@ -410,6 +691,14 @@ def _normalise_fields(
         candidate.get("area_id"), area_ids if "area_id" in provided else None
     )
     result["recurrence"] = validate_recurrence(candidate.get("recurrence"))
+    result["trigger"] = validate_trigger(candidate.get("trigger"))
+    if (
+        result["trigger"] is not None
+        and "trigger" in provided
+        and entity_ids is not None
+        and result["trigger"]["entity_id"] not in entity_ids
+    ):
+        raise ValueError(f"entity_id {result['trigger']['entity_id']} is not a known Home Assistant entity")
     result["due_at"] = _validate_due_at(candidate.get("due_at"))
     result["advance_notice_days"] = _validate_notice(candidate.get("advance_notice_days"))
     result["estimated_minutes"] = _validate_estimated_minutes(candidate.get("estimated_minutes"))
@@ -420,6 +709,8 @@ def _normalise_fields(
     result["concrete_risk"] = _validate_concrete_risk(candidate.get("concrete_risk"))
 
     kind = result["recurrence"]["type"]
+    if result["trigger"] is not None and kind != RECURRENCE_TRIGGERED:
+        raise ValueError("trigger is allowed only on triggered tasks")
     if kind == RECURRENCE_INTERVAL and result["due_at"] is None:
         raise ValueError("due_at is required for interval recurrence")
     if kind == RECURRENCE_TRIGGERED and "due_at" in provided and result["due_at"] is not None:
@@ -450,6 +741,7 @@ def build_task(
     now: datetime,
     area_ids: Collection[str] | None = None,
     user_ids: Collection[str] | None = None,
+    entity_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Create a validated v2 task from a creation payload.
 
@@ -461,7 +753,7 @@ def build_task(
     if "recurrence" not in payload:
         raise ValueError("recurrence is required")
     candidate = {**deepcopy(_DEFAULTS), **deepcopy(payload)}
-    task = _normalise_fields(candidate, set(payload), area_ids=area_ids, user_ids=user_ids)
+    task = _normalise_fields(candidate, set(payload), area_ids=area_ids, user_ids=user_ids, entity_ids=entity_ids)
     anchor = None
     if task["recurrence"]["type"] == RECURRENCE_WEEKLY:
         anchor = _anchor_monday(now)
@@ -475,6 +767,7 @@ def build_task(
         "template_revision_seen": None,
         "anchor": anchor,
         "history": [],
+        "trigger_state": default_trigger_state(),
         "done_at": None,
         "created_at": stamp,
         "updated_at": stamp,
@@ -488,6 +781,7 @@ def apply_changes(
     now: datetime,
     area_ids: Collection[str] | None = None,
     user_ids: Collection[str] | None = None,
+    entity_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Return a copy of ``task`` with validated administrator changes applied.
 
@@ -513,7 +807,9 @@ def apply_changes(
         candidate["due_at"] = None
     if last_done is not None:
         candidate = declare_last_done(candidate, last_done, recompute_due="due_at" not in changes)
-    updated = _normalise_fields(candidate, set(changes), area_ids=area_ids, user_ids=user_ids)
+    updated = _normalise_fields(candidate, set(changes), area_ids=area_ids, user_ids=user_ids, entity_ids=entity_ids)
+    if "trigger" in changes and changes["trigger"] != task.get("trigger"):
+        updated["trigger_state"] = default_trigger_state()
     if updated["recurrence"]["type"] == RECURRENCE_WEEKLY:
         if not updated.get("anchor"):
             updated["anchor"] = _anchor_monday(now)
@@ -678,6 +974,11 @@ def present(
     item.setdefault("template_id", None)
     item.setdefault("template_revision_seen", None)
     item.setdefault("anchor", None)
+    item.setdefault("trigger", None)
+    if task.get("recurrence", {}).get("type") == RECURRENCE_TRIGGERED:
+        item["trigger_state"] = public_trigger_state(task.get("trigger_state"))
+    else:
+        item.pop("trigger_state", None)
     item["history"] = [{"declared": False, **entry} for entry in item.get("history") or []]
     item["status"] = task_status(task, now)
     item["last_completed_at"] = latest_completion(task)
@@ -748,6 +1049,7 @@ def activate_template(
     now: datetime,
     area_ids: Collection[str] | None = None,
     user_ids: Collection[str] | None = None,
+    entity_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Create a task from a catalog template and one activation item.
 
@@ -806,7 +1108,7 @@ def activate_template(
         "effort": defaults["effort"],
         "concrete_risk": defaults["concrete_risk"],
     }
-    for key in ("area_id", "assignees", "due_at"):
+    for key in ("area_id", "assignees", "due_at", "trigger"):
         if key in item:
             payload[key] = item[key]
     if recurrence["type"] == RECURRENCE_INTERVAL and payload.get("due_at") is None:
@@ -818,7 +1120,7 @@ def activate_template(
             payload["due_at"] = iso(now + timedelta(days=recurrence["days"]))
     elif recurrence["type"] == RECURRENCE_WEEKLY and payload.get("due_at") is None:
         payload["due_at"] = iso(next_weekly_occurrence(recurrence, _anchor_monday(now), now))
-    task = build_task(payload, task_id=task_id, now=now, area_ids=area_ids, user_ids=user_ids)
+    task = build_task(payload, task_id=task_id, now=now, area_ids=area_ids, user_ids=user_ids, entity_ids=entity_ids)
     task["template_id"] = template_id
     task["template_revision_seen"] = template["revision"]
     if last_done is not None:
@@ -1015,12 +1317,35 @@ def migrate_v3_to_v4(data: Any) -> dict[str, Any]:
     return data
 
 
+def migrate_v4_to_v5(data: Any) -> dict[str, Any]:
+    """Convert the whole v4 store payload to v5.
+
+    Version 5 adds the optional ``trigger`` field and the persisted trigger
+    state. Existing tasks get ``trigger: null`` and an idle trigger state, so
+    a v4 store is migrated without losing anything (A12).
+    """
+    if data is None:
+        return {"tasks": []}
+    if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
+        raise ValueError("Stored v4 maintenance data is invalid")
+    tasks: list[dict[str, Any]] = []
+    for task in data.get("tasks", []):
+        if not isinstance(task, dict):
+            raise ValueError("Stored v4 task is invalid")
+        migrated = deepcopy(task)
+        migrated.setdefault("trigger", None)
+        migrated.setdefault("trigger_state", default_trigger_state())
+        tasks.append(migrated)
+    return {"tasks": tasks}
+
+
 def validate_stored_task(task: Any) -> None:
     """Validate one task read from ``.storage``; raise ``ValueError`` on corruption.
 
     Re-checks the recurrence for every type and, for a ``weekly`` task, its
-    ``anchor``, so a corrupted stored task is rejected at load instead of
-    failing the list or the sensor later (S2, AUD-13).
+    ``anchor``, and validates the optional entity trigger, so a corrupted
+    stored task is rejected at load instead of failing the list or the sensor
+    later (S2, AUD-13).
     """
     if not isinstance(task, dict) or not isinstance(task.get("id"), str):
         raise ValueError("Stored task is invalid")
@@ -1028,5 +1353,12 @@ def validate_stored_task(task: Any) -> None:
     if not isinstance(recurrence, dict):
         raise ValueError("Stored task recurrence is invalid")
     validate_recurrence(recurrence)
+    trigger = validate_trigger(task.get("trigger"))
+    if trigger is not None and recurrence.get("type") != RECURRENCE_TRIGGERED:
+        raise ValueError("Stored task has a trigger but is not triggered")
+    state = task.get("trigger_state")
+    if state is not None:
+        if not isinstance(state, dict) or state.get("phase") not in TRIGGER_PHASES:
+            raise ValueError("Stored task trigger state is invalid")
     if recurrence.get("type") == RECURRENCE_WEEKLY:
         _parse_anchor(task.get("anchor"))

@@ -52,6 +52,8 @@ The integration loads the card automatically on every dashboard, in storage and 
 
 > If you added the resource `/household_maintenance/household-maintenance-card.js` by hand before version 1.1.0, you can delete it in **Settings → Dashboards → ⋮ → Resources**. Keeping it does no harm: the card is only defined once.
 
+The integration requests the panel and the card with a `?v=<version>` query string taken from `manifest.json`, so a browser or the Home Assistant frontend service worker never keeps an old copy after an update. The static files themselves stay at the bare `/household_maintenance/panel.js` and `/household_maintenance/household-maintenance-card.js` paths.
+
 To add the card from the interface, open a dashboard, choose **Edit dashboard → Add card** and pick **Household Maintenance**. The card picker shows a live preview with your real tasks, or « Rien à faire bientôt » when none needs attention; the **Fait** button does nothing in the preview. The visual editor then sets every option below, and switching to the YAML editor and back keeps the configuration.
 
 In YAML:
@@ -83,7 +85,7 @@ The card is a summary only: creating, editing, deleting and sorting tasks happen
 
 ## Data model
 
-Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 4). A task contains:
+Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 5). A task contains:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -92,6 +94,7 @@ Tasks are stored locally with `homeassistant.helpers.storage.Store` under the ke
 | `description` | string or null | Optional free text. |
 | `area_id` | string or null | Id of a Home Assistant area (area registry). Null means no area. Unknown ids are rejected. |
 | `recurrence` | object | `{"type": "interval", "days": N}` (N ≥ 1), `{"type": "weekly", "weekdays": [...], "every_weeks": N, "time": "HH:MM"}`, `{"type": "once"}` or `{"type": "triggered"}`. Required on create. |
+| `trigger` | object or null | Only on `triggered` tasks. Either `{"type": "state", "entity_id": "domain.object", "to": "value"}` (fires on a transition to `to`) or `{"type": "cycle_end", "entity_id": "sensor.power", "start_above_w": X, "start_for_min": N, "end_below_w": Y, "end_for_min": Z}` (starts above X W for N minutes, fires after staying below Y W for Z minutes). The entity must exist and a non-`triggered` task refuses a trigger (`invalid_task`). |
 | `due_at` | ISO 8601 string with timezone, or null | Stored in UTC. Required for `interval`; computed as the next occurrence for `weekly` when absent; optional for `once`; set only by triggering for `triggered`. |
 | `anchor` | ISO date (`YYYY-MM-DD`) or null | For `weekly` only: the Monday of the reference week, set automatically at creation or activation so `every_weeks > 1` stays stable. Null for every other type. |
 | `advance_notice_days` | integer ≥ 0 | Default 7. Width of the "upcoming" window. |
@@ -103,9 +106,10 @@ Tasks are stored locally with `homeassistant.helpers.storage.Store` under the ke
 | `template_revision_seen` | integer or null | Last template revision whose frequency was offered for this task (see [Frequency proposals](#frequency-proposals)). Null when `template_id` is null. |
 | `history` | list | Chronological completions: `{"completed_at", "actual_minutes", "user_id", "declared"}`. `declared` is false for a completion recorded by the integration and true for a "last time done" date declared by an administrator (see [Declared completions](#declared-completions)). |
 | `done_at` | ISO string or null | Set when a `once` task is completed. |
+| `trigger_state` | object | Persisted trigger state: `phase` (`idle` or `started`), `since`, `last_fired_at`, `unavailable`, plus internal timekeeping fields. It is read-only for clients and survives a restart. |
 | `created_at`, `updated_at` | ISO strings | Maintained by the integration. |
 
-The API projection adds three computed fields: `status`, `last_completed_at` (the latest `completed_at` of the history, declared entries included, or null) and `frequency_proposal` (an object or null, see [Frequency proposals](#frequency-proposals)). Every history entry of the projection carries `declared`. No per-person lateness statistics are computed or exposed.
+The API projection adds four computed fields: `status`, `last_completed_at` (the latest `completed_at` of the history, declared entries included, or null), `frequency_proposal` (an object or null, see [Frequency proposals](#frequency-proposals)) and `trigger_state` (for `triggered` tasks: read-only `{phase, since, last_fired_at, unavailable}`; the internal timekeeping fields are never sent). Every history entry of the projection carries `declared`. No per-person lateness statistics are computed or exposed.
 
 ### Declared completions
 
@@ -123,7 +127,7 @@ Declared entries count as the last time a task was done (`last_completed_at`), b
 - **interval** — completing the task sets `due_at` to the completion time plus `days`.
 - **weekly** — the task is due on fixed weekdays, on a calendar schedule that does not depend on when it was completed (for example every Monday at 18:00, or every other Tuesday at 07:30). The recurrence is `{"type": "weekly", "weekdays": [0..6], "every_weeks": 1..4, "time": "HH:MM"}` with `0` = Monday … `6` = Sunday, the week starting on Monday. `every_weeks` defaults to `1` and `time` to `"08:00"`; everything is interpreted in the Home Assistant time zone, including at daylight-saving transitions. The task stores an `anchor` (the Monday of the reference week) so `every_weeks > 1` stays aligned to the calendar. At creation without a `due_at`, the due date is the next occurrence from now (inclusive when it falls later today); completing the task sets `due_at` to the first occurrence strictly after the current due date, or after now when several occurrences were missed, so doing the task early (on Sunday for a Monday) counts for that Monday.
 - **once** — completing the task marks it `done`. It keeps its history but is no longer listed by default.
-- **triggered** — the task has no due date (`dormant`) until something triggers it, which sets `due_at` to now. Triggering a task that is already pending keeps its original due date. Completing it returns it to `dormant`. A task is triggered by the `household_maintenance.trigger` action (from an automation, see [Automations](#automations)) or the `household_maintenance/trigger` WebSocket command.
+- **triggered** — the task has no due date (`dormant`) until something triggers it, which sets `due_at` to now. Triggering a task that is already pending keeps its original due date. Completing it returns it to `dormant`. A task is triggered by the `household_maintenance.trigger` action (from an automation, see [Automations](#automations)), the `household_maintenance/trigger` WebSocket command, or its optional [`trigger`](#data-model) that links it directly to a Home Assistant entity. A `state` trigger counts only a real transition (an entity already in the target state at start-up does nothing); a `cycle_end` trigger starts above `start_above_w` W for `start_for_min` minutes and fires after staying below `end_below_w` W for `end_for_min` minutes. An `unavailable` or `unknown` entity, or a non-numeric value, freezes the cycle until a valid value returns; the phase and its timestamps are persisted in the store across restarts.
 
 ### Statuses
 
@@ -154,7 +158,7 @@ Ties are broken by title (case-insensitive). `sort: "due"` orders by `due_at` on
 
 ### Migration from older storage versions
 
-Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 4. A version 1 store goes through all three steps.
+Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 5. A version 1 store goes through every step in order.
 
 From version 1 to version 2:
 
@@ -172,6 +176,11 @@ From version 2 to version 3:
 From version 3 to version 4:
 
 - nothing changes: the `weekly` recurrence and its `anchor` field are new but optional, so the migration is a no-op that only validates the store.
+
+From version 4 to version 5:
+
+- every task gets `trigger: null` and an idle `trigger_state`;
+- nothing else changes, so existing tasks keep their due dates and history.
 
 ## Permissions
 
@@ -229,6 +238,7 @@ Each language file is:
     {
       "id": "kitchen-hood-filter",
       "revision": 1,
+      "trigger_hint": {"type": "cycle_end", "start_above_w": 10, "start_for_min": 5, "end_below_w": 3, "end_for_min": 5},
       "retired": false,
       "category": "kitchen",
       "room_kinds": ["kitchen"],
@@ -263,7 +273,8 @@ Validation is strict: every key shown is required, and any other key is rejected
 | `schema_version` | `1`. |
 | `language` | `fr` in `fr.json`, `en` in `en.json`. |
 | `id` | See [Identifiers](#identifiers). Unique in the file. |
-| `revision` | Integer ≥ 1, incremented whenever `frequency` or `defaults.recurrence` changes. |
+| `revision` | Integer ≥ 1, incremented whenever `frequency`, `defaults.recurrence` or `trigger_hint` changes. |
+| `trigger_hint` | Optional, `triggered` templates only. Same shape and bounds as the task `trigger` but without `entity_id`: `{"type": "state", "to": ...}` or `{"type": "cycle_end", "start_above_w", "start_for_min", "end_below_w", "end_for_min"}`. Pre-fills the trigger section of the activation form. |
 | `retired` | Boolean. A retired template cannot be activated but still resolves for the tasks linked to it. |
 | `category` | `kitchen`, `bathroom`, `floors`, `laundry`, `waste`, `outdoor`, `equipment`, `safety` or `pets`. |
 | `room_kinds` | List, possibly empty, without duplicates, of `kitchen`, `bathroom`, `toilet`, `bedroom`, `living_room`, `entrance`, `laundry_room`, `garage`, `garden`, `whole_home`. |
@@ -289,7 +300,7 @@ Texts must not start or end with whitespace. Sources justify the content; they a
 
 ### Languages
 
-`fr.json` and `en.json` must list the same ids in the same order. Everything that does not depend on the language must be identical in both: `revision`, `retired`, `category`, `room_kinds`, `defaults` except `title` and `description`, `frequency.min_days`, `frequency.max_days` and `frequency.basis`, and for each source its `url` and `covers`. Only texts differ.
+`fr.json` and `en.json` must list the same ids in the same order. Everything that does not depend on the language must be identical in both: `revision`, `trigger_hint`, `retired`, `category`, `room_kinds`, `defaults` except `title` and `description`, `frequency.min_days`, `frequency.max_days` and `frequency.basis`, and for each source its `url` and `covers`. Only texts differ.
 
 Clients choose a language with the `language` parameter: a value starting with `fr` (such as `fr` or `fr-FR`) selects French, anything else selects English. Without the parameter the Home Assistant server language is used the same way.
 
@@ -309,6 +320,7 @@ Clients choose a language with the `language` parameter: a value starting with `
 | `last_done_at` | Optional "last time done" date, not in the future. Recorded as a [declared completion](#declared-completions). |
 | `recurrence_days` | Optional interval in days, `interval` templates only. |
 | `recurrence` | Optional, `weekly` templates only. Completes the template recurrence with `weekdays` (required), `every_weeks` and `time`. Without `weekdays` the item is refused (`invalid_task`) and the whole batch fails. |
+| `trigger` | Optional, `triggered` templates only. A full trigger with the chosen `entity_id` and thresholds, usually pre-filled from `trigger_hint`. |
 | `title` | Optional title; default: the template title in the selected language. |
 | `estimated_minutes` | Optional, 1–600 or null; default: the template value. |
 | `assignees` | Optional Home Assistant user ids. |
@@ -324,7 +336,7 @@ Default `due_at` when the item gives none:
 3. Any other `interval`: now plus the interval days.
 4. `weekly`: the next occurrence from now (the `last_done_at`, when given, only adds a declared history entry; the due date still follows the calendar).
 5. `once`: no due date (`unscheduled`).
-6. `triggered`: no due date (`dormant`); a `due_at` is refused.
+6. `triggered`: no due date (`dormant`); a `due_at` is refused. An optional `trigger` (copied from the item) may link it to an entity.
 
 ### Frequency proposals
 
@@ -357,6 +369,10 @@ The integration sends no notification itself. It gives automations two actions a
 - A script started from a dashboard by a non-admin user runs as that user, so `household_maintenance.trigger` is refused there; an automation runs without a user and is allowed.
 - An unknown `task_id`, or an invalid operation (triggering a task that is not `triggered`, completing a `once` task that is already done), makes the action fail with a readable validation error, and the automation step stops with that message in the log.
 - Each successful call fires `household_maintenance_updated` with `{"action", "task_id"}`, like the WebSocket commands.
+
+### Trigger a task from an entity without an automation
+
+A `triggered` task can be linked directly to a Home Assistant entity in the task form (or through `household_maintenance/create` / `household_maintenance/update`): choose **State** to wake the task when an entity transitions to a value (for example an `input_boolean` turning `on`), or **Cycle end** to wake it at the end of an appliance cycle. The panel shows, for every user, the linked entity and its live state (`Cycle running since …`, `Waiting`, `Entity unavailable`, last trigger date). The entity must exist when the trigger is saved. The trigger engine is server-side: hiding the form is not an access control, and only administrators may set or change a trigger.
 
 Task ids are UUIDs. They are returned by the `household_maintenance/list` command and appear in the `tasks` attribute of the sensor below while a task is due.
 

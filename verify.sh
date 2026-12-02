@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 -m unittest discover -s tests -v
+echo "Python OK"
 python3 -m compileall -q prototype demo.py custom_components/household_maintenance
 node --check prototype/frontend/household-maintenance-panel.js
 node --check prototype/frontend/household-maintenance-card.js
@@ -13,6 +14,7 @@ if [ ! -e "${js_tests[0]}" ]; then
   exit 1
 fi
 node --test "${js_tests[@]}"
+echo "JS OK"
 python3 - <<'PY'
 import json
 from pathlib import Path

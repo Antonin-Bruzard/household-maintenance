@@ -4,8 +4,9 @@ STORAGE_KEY = f"{DOMAIN}.tasks"
 # completion history. Version 3: catalog link (template_id,
 # template_revision_seen) and declared history entries. Version 4: the
 # "weekly" recurrence and its "anchor" field (no required field added, so the
-# v3 -> v4 migration is a no-op). Older stores are migrated on load (see store.py).
-STORAGE_VERSION = 4
+# v3 -> v4 migration is a no-op). Version 5: optional entity ``trigger`` and the
+# persisted trigger state. Older stores are migrated on load (see store.py).
+STORAGE_VERSION = 5
 DATA_STORE = "store"
 # Read-only task template catalog shipped with the integration (see catalog.py).
 CATALOG_DIRECTORY = "catalog"

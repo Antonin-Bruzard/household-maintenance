@@ -51,6 +51,10 @@ EFFORTS = ("low", "medium", "high")
 COVERS = ("frequency", "steps", "precautions")
 STEPS_RANGE = (3, 6)
 ESTIMATED_MINUTES_RANGE = (1, 600)
+TRIGGER_TYPES = ("state", "cycle_end")
+TRIGGER_TO_MAX_LENGTH = 64
+TRIGGER_POWER_RANGE = (0, 100000)
+TRIGGER_MINUTES_RANGE = (0, 240)
 _TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 _DOCUMENT_KEYS = {"schema_version", "language", "templates"}
@@ -65,6 +69,9 @@ _TEMPLATE_KEYS = {
     "recommendations",
     "sources",
 }
+# Optional on ``triggered`` templates; not part of _TEMPLATE_KEYS so older
+# templates stay valid without rewriting every file.
+_OPTIONAL_TEMPLATE_KEYS = {"trigger_hint"}
 _DEFAULTS_KEYS = {
     "title",
     "description",
@@ -148,6 +155,38 @@ def _enum_list(value: Any, allowed: Iterable[str], where: str) -> list[str]:
     if len(set(value)) != len(value):
         raise CatalogError(f"{where} contains duplicates")
     return value
+
+
+def _validate_trigger_hint(value: Any, where: str) -> dict[str, Any]:
+    """Validate a ``trigger_hint`` (same bounds as ``model.validate_trigger``, no entity)."""
+    if not isinstance(value, dict):
+        raise CatalogError(f"{where} must be an object")
+    kind = value.get("type")
+    if kind == "state":
+        _check_keys(value, {"type", "to"}, where)
+        to = value["to"]
+        if not isinstance(to, str) or not 1 <= len(to) <= TRIGGER_TO_MAX_LENGTH:
+            raise CatalogError(f"{where}.to must be a string of 1 to {TRIGGER_TO_MAX_LENGTH} characters")
+        return value
+    if kind == "cycle_end":
+        _check_keys(
+            value,
+            {"type", "start_above_w", "start_for_min", "end_below_w", "end_for_min"},
+            where,
+        )
+        low, high = TRIGGER_POWER_RANGE
+        for key in ("start_above_w", "end_below_w"):
+            number = value[key]
+            if isinstance(number, bool) or not isinstance(number, (int, float)) or not low <= number <= high:
+                raise CatalogError(f"{where}.{key} must be a number between {low} and {high}")
+        if value["end_below_w"] >= value["start_above_w"]:
+            raise CatalogError(f"{where}.end_below_w must be lower than start_above_w")
+        low, high = TRIGGER_MINUTES_RANGE
+        for key in ("start_for_min", "end_for_min"):
+            if not _is_int(value[key]) or not low <= value[key] <= high:
+                raise CatalogError(f"{where}.{key} must be an integer between {low} and {high}")
+        return value
+    raise CatalogError(f"{where}.type must be state or cycle_end")
 
 
 # --------------------------------------------------------------------------
@@ -265,7 +304,7 @@ def _validate_sources(value: Any, template: dict[str, Any], where: str) -> None:
 
 def validate_template(value: Any, where: str = "template") -> dict[str, Any]:
     """Validate one template; return it unchanged."""
-    template = _check_keys(value, _TEMPLATE_KEYS, where)
+    template = _check_keys(value, _TEMPLATE_KEYS, where, optional=_OPTIONAL_TEMPLATE_KEYS)
     template_id = template["id"]
     if not isinstance(template_id, str) or not ID_PATTERN.fullmatch(template_id):
         raise CatalogError(f"{where}.id must be an ASCII slug like kitchen-hood-filter")
@@ -278,6 +317,11 @@ def validate_template(value: Any, where: str = "template") -> dict[str, Any]:
         raise CatalogError(f"{where}: category must be one of {', '.join(CATEGORIES)}")
     _enum_list(template["room_kinds"], ROOM_KINDS, f"{where}: room_kinds")
     defaults = _validate_defaults(template["defaults"], f"{where}: defaults")
+    hint = template.get("trigger_hint")
+    if hint is not None:
+        if defaults["recurrence"]["type"] != "triggered":
+            raise CatalogError(f"{where}: trigger_hint is allowed only on triggered templates")
+        _validate_trigger_hint(hint, f"{where}: trigger_hint")
     _validate_frequency(template["frequency"], defaults["recurrence"], f"{where}: frequency")
     _validate_recommendations(template["recommendations"], f"{where}: recommendations")
     _validate_sources(template["sources"], template, f"{where}: sources")
@@ -314,6 +358,7 @@ def _language_independent(template: dict[str, Any]) -> dict[str, Any]:
         "category": template["category"],
         "room_kinds": template["room_kinds"],
         "defaults": defaults,
+        "trigger_hint": template.get("trigger_hint"),
         "frequency": None if frequency is None else [frequency["min_days"], frequency["max_days"], frequency.get("basis", DEFAULT_FREQUENCY_BASIS)],
         "sources": [[source["url"], source["covers"]] for source in template["sources"]],
     }

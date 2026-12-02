@@ -25,6 +25,7 @@ const SORT_VALUES = ["computed", "due"];
 const RECURRENCE_VALUES = ["interval", "weekly", "once", "triggered"];
 const EFFORT_VALUES = ["low", "medium", "high"];
 const CATEGORY_VALUES = ["kitchen", "bathroom", "floors", "laundry", "waste", "outdoor", "equipment", "safety", "pets"];
+const ENTITY_ID_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 
 const I18N = {
   fr: {
@@ -117,6 +118,7 @@ const I18N = {
 
     "detail.description": "Description",
     "detail.recurrence": "Récurrence",
+    "detail.triggerState": "État du déclencheur",
     "detail.due": "Échéance",
     "detail.notice": "Préavis",
     "detail.estimated": "Durée estimée",
@@ -164,6 +166,28 @@ const I18N = {
     "form.dueRequired": "Obligatoire pour une tâche périodique.",
     "form.dueOptional": "Facultative.",
     "form.triggeredHint": "Une tâche sur déclenchement n'a pas d'échéance : elle devient à faire quand on la déclenche.",
+    "trigger.title": "Déclencheur",
+    "trigger.type": "Type de déclencheur",
+    "trigger.none": "Aucun",
+    "trigger.state": "État",
+    "trigger.cycle_end": "Fin de cycle",
+    "trigger.entity": "Entité",
+    "trigger.entityPlaceholder": "domaine.objet",
+    "trigger.to": "Valeur",
+    "trigger.startAbove": "Puissance de démarrage (W)",
+    "trigger.startFor": "Durée au-dessus (min)",
+    "trigger.endBelow": "Puissance de fin (W)",
+    "trigger.endFor": "Durée sous le seuil (min)",
+    "trigger.hint": "Facultatif : la tâche se réveille toute seule quand l'entité reliée change.",
+    "trigger.waiting": "En attente",
+    "trigger.unavailable": "Entité indisponible",
+    "trigger.cycleSince": "Cycle en cours depuis {time}",
+    "trigger.lastFired": "Dernier déclenchement : {date}",
+    "trigger.linked": "Relié à {name}",
+    "trigger.entityRequired": "Choisissez une entité.",
+    "trigger.entityInvalid": "Identifiant d'entité invalide (format domaine.objet).",
+    "trigger.toRequired": "La valeur est obligatoire (1 à 64 caractères).",
+    "trigger.boundsError": "Seuils invalides : puissance de 0 à 100 000 W, durées de 0 à 240 min, et la fin doit être sous le démarrage.",
     "form.notice": "Préavis (jours)",
     "form.noticeHint": "Fenêtre « Bientôt » avant l'échéance.",
     "form.estimated": "Durée estimée (min)",
@@ -355,6 +379,7 @@ const I18N = {
 
     "detail.description": "Description",
     "detail.recurrence": "Recurrence",
+    "detail.triggerState": "Trigger state",
     "detail.due": "Due",
     "detail.notice": "Advance notice",
     "detail.estimated": "Estimated duration",
@@ -402,6 +427,28 @@ const I18N = {
     "form.dueRequired": "Required for a periodic task.",
     "form.dueOptional": "Optional.",
     "form.triggeredHint": "A triggered task has no due date: it becomes due when triggered.",
+    "trigger.title": "Trigger",
+    "trigger.type": "Trigger type",
+    "trigger.none": "None",
+    "trigger.state": "State",
+    "trigger.cycle_end": "Cycle end",
+    "trigger.entity": "Entity",
+    "trigger.entityPlaceholder": "domain.object",
+    "trigger.to": "Value",
+    "trigger.startAbove": "Start power (W)",
+    "trigger.startFor": "Time above (min)",
+    "trigger.endBelow": "End power (W)",
+    "trigger.endFor": "Time below (min)",
+    "trigger.hint": "Optional: the task wakes up on its own when the linked entity changes.",
+    "trigger.waiting": "Waiting",
+    "trigger.unavailable": "Entity unavailable",
+    "trigger.cycleSince": "Cycle running since {time}",
+    "trigger.lastFired": "Last triggered: {date}",
+    "trigger.linked": "Linked to {name}",
+    "trigger.entityRequired": "Choose an entity.",
+    "trigger.entityInvalid": "Invalid entity id (domain.object).",
+    "trigger.toRequired": "The value is required (1 to 64 characters).",
+    "trigger.boundsError": "Invalid thresholds: power 0 to 100,000 W, durations 0 to 240 min, and the end must be below the start.",
     "form.notice": "Advance notice (days)",
     "form.noticeHint": "“Upcoming” window before the due date.",
     "form.estimated": "Estimated duration (min)",
@@ -665,6 +712,35 @@ function recurrenceText(recurrence, t, hass) {
   if (recurrence.type === "once") return t("recurrence.once");
   if (recurrence.type === "triggered") return t("recurrence.triggered");
   return recurrence.type;
+}
+
+function formatTime(hass, value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  try {
+    return new Intl.DateTimeFormat(language(hass), { timeStyle: "short", timeZone: timeZone(hass) }).format(date);
+  } catch (_) {
+    return date.toLocaleTimeString();
+  }
+}
+
+function entityName(hass, entityId) {
+  const state = hass && hass.states && hass.states[entityId];
+  const name = state && state.attributes && state.attributes.friendly_name;
+  return name || entityId || "";
+}
+
+function triggerStateText(task, t, hass) {
+  if (!task || !task.trigger) return "";
+  const state = task.trigger_state || {};
+  let text;
+  if (state.unavailable) text = t("trigger.unavailable");
+  else if (state.phase === "started" && state.since) text = t("trigger.cycleSince", { time: formatTime(hass, state.since) });
+  else text = t("trigger.waiting");
+  const parts = [text];
+  if (state.last_fired_at) parts.push(t("trigger.lastFired", { date: formatDate(hass, state.last_fired_at) }));
+  return parts.join(" · ");
 }
 
 const STYLE = `
@@ -1330,6 +1406,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
       h("li", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
       task.estimated_minutes ? h("li", { text: this._t("list.estimated", { min: task.estimated_minutes }) }) : null,
       assignees.length ? h("li", { text: this._t("list.assignees", { names: assignees.join(", ") }) }) : null,
+      task.trigger ? h("li", { text: this._t("trigger.linked", { name: entityName(this._hass, task.trigger.entity_id) }) }) : null,
+      task.trigger ? h("li", { text: triggerStateText(task, this._t, this._hass) }) : null,
     );
 
     const actions = h("div", { class: "actions" });
@@ -1507,6 +1585,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
           ? [this._t("detail.assignees"), assignees.join(", ")]
           : null,
       [this._t("detail.risk"), task.concrete_risk ? this._t("detail.yes") : this._t("detail.no")],
+      task.trigger ? [this._t("trigger.title"), this._t("trigger.linked", { name: entityName(this._hass, task.trigger.entity_id) })] : null,
+      task.trigger ? [this._t("detail.triggerState"), triggerStateText(task, this._t, this._hass)] : null,
       [this._t("detail.lastDone"), task.last_completed_at ? formatDate(this._hass, task.last_completed_at) : this._t("detail.never")],
     ].filter(Boolean);
 
@@ -1601,6 +1681,114 @@ class HouseholdMaintenancePanel extends HTMLElement {
     }
   }
 
+  _entityPicker(initial) {
+    if (typeof customElements !== "undefined" && customElements.get("ha-selector")) {
+      const selector = document.createElement("ha-selector");
+      selector.selector = { entity: {} };
+      selector.value = initial || "";
+      if (this._hass) selector.hass = this._hass;
+      selector.addEventListener("value-changed", (ev) => {
+        selector.value = (ev.detail && ev.detail.value) || "";
+      });
+      return { element: selector, getValue: () => String(selector.value || "").trim() };
+    }
+    const input = h("input", { type: "text", value: initial || "", placeholder: this._t("trigger.entityPlaceholder") });
+    return { element: input, getValue: () => input.value.trim() };
+  }
+
+  _triggerControls(existing, hint, prefix = "hm-trigger") {
+    const saved = existing || {};
+    const preset = hint || {};
+    const selectedType = saved.type || preset.type || "";
+    const type = h(
+      "select",
+      { name: "trigger_type" },
+      h("option", { value: "", text: this._t("trigger.none"), selected: !selectedType }),
+      h("option", { value: "state", text: this._t("trigger.state"), selected: selectedType === "state" }),
+      h("option", { value: "cycle_end", text: this._t("trigger.cycle_end"), selected: selectedType === "cycle_end" }),
+    );
+    const picker = this._entityPicker(saved.entity_id || "");
+    const to = h("input", {
+      name: "trigger_to",
+      type: "text",
+      maxlength: "64",
+      value: saved.type === "state" ? saved.to || "" : preset.type === "state" ? preset.to || "" : "",
+    });
+    const numberInput = (name, min, max, step, value) =>
+      h("input", { name, type: "number", inputMode: "decimal", min: String(min), max: String(max), step: String(step), value: String(value) });
+    const startAbove = numberInput("trigger_start_above", 0, 100000, 0.1, saved.start_above_w ?? preset.start_above_w ?? 10);
+    const startFor = numberInput("trigger_start_for", 0, 240, 1, saved.start_for_min ?? preset.start_for_min ?? 5);
+    const endBelow = numberInput("trigger_end_below", 0, 100000, 0.1, saved.end_below_w ?? preset.end_below_w ?? 3);
+    const endFor = numberInput("trigger_end_for", 0, 240, 1, saved.end_for_min ?? preset.end_for_min ?? 5);
+    const stateBox = h(
+      "div",
+      { class: "row" },
+      labelled(`${prefix}-to`, this._t("trigger.to"), to),
+    );
+    const cycleBox = h(
+      "div",
+      { class: "trigger-cycle" },
+      h("div", { class: "row" }, labelled(`${prefix}-start-above`, this._t("trigger.startAbove"), startAbove), labelled(`${prefix}-start-for`, this._t("trigger.startFor"), startFor)),
+      h("div", { class: "row" }, labelled(`${prefix}-end-below`, this._t("trigger.endBelow"), endBelow), labelled(`${prefix}-end-for`, this._t("trigger.endFor"), endFor)),
+    );
+    const typeField = labelled(`${prefix}-type`, this._t("trigger.type"), type);
+    const entityField = labelled(`${prefix}-entity`, this._t("trigger.entity"), picker.element);
+    const section = h(
+      "fieldset",
+      { class: "trigger-fields" },
+      h("legend", { text: this._t("trigger.title") }),
+      h("p", { class: "hint", text: this._t("trigger.hint") }),
+      typeField,
+      entityField,
+      stateBox,
+      cycleBox,
+    );
+    const sync = () => {
+      stateBox.hidden = type.value !== "state";
+      cycleBox.hidden = type.value !== "cycle_end";
+    };
+    type.addEventListener("change", sync);
+    sync();
+    const getTrigger = () =>
+      this._triggerValues({ type, picker, to, startAbove, startFor, endBelow, endFor });
+    return { section, getTrigger, type };
+  }
+
+  _triggerValues(f) {
+    const type = f.type.value;
+    if (!type) return { trigger: null };
+    const entityId = f.picker.getValue();
+    if (!ENTITY_ID_RE.test(entityId) || entityId.length > 255) return { error: this._t("trigger.entityInvalid") };
+    if (type === "state") {
+      const to = f.to.value.trim();
+      if (!to || to.length > 64) return { error: this._t("trigger.toRequired") };
+      return { trigger: { type: "state", entity_id: entityId, to } };
+    }
+    const parse = (input, min, max, integer) => {
+      const value = Number(input.value);
+      if (input.value === "" || Number.isNaN(value) || value < min || value > max) return null;
+      if (integer && !Number.isInteger(value)) return null;
+      return value;
+    };
+    const startAbove = parse(f.startAbove, 0, 100000, false);
+    const startFor = parse(f.startFor, 0, 240, true);
+    const endBelow = parse(f.endBelow, 0, 100000, false);
+    const endFor = parse(f.endFor, 0, 240, true);
+    if (startAbove === null || startFor === null || endBelow === null || endFor === null || endBelow >= startAbove) {
+      return { error: this._t("trigger.boundsError") };
+    }
+    return {
+      trigger: {
+        type: "cycle_end",
+        entity_id: entityId,
+        start_above_w: startAbove,
+        start_for_min: startFor,
+        end_below_w: endBelow,
+        end_for_min: endFor,
+      },
+    };
+  }
+
   _buildForm(task) {
     const editing = Boolean(task);
     const t = task || {};
@@ -1651,6 +1839,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     );
     const risk = h("input", { name: "concrete_risk", type: "checkbox", checked: Boolean(t.concrete_risk) });
     const lastDone = h("input", { name: "last_done_at", type: "datetime-local", value: "" });
+    const trigger = this._triggerControls(t.trigger, null, "hm-f-trigger");
 
     const users = this._users;
     const current = new Set(t.assignees || []);
@@ -1681,6 +1870,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       timeField.hidden = !isWeekly;
       dueField.hidden = type === "triggered" || isWeekly;
       triggeredHint.hidden = type !== "triggered";
+      trigger.section.hidden = type !== "triggered";
       due.required = type === "interval";
       dueHint.textContent = type === "interval" ? this._t("form.dueRequired") : this._t("form.dueOptional");
     };
@@ -1695,7 +1885,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
         onsubmit: async (ev) => {
           ev.preventDefault();
           error.textContent = "";
-          const built = this._formValues({ title, description, area, kind, days, weekdays: weekdays.boxes, everyWeeks, weekTime, due, notice, estimated, effort, risk, userBoxes, users });
+          const built = this._formValues({ title, description, area, kind, days, weekdays: weekdays.boxes, everyWeeks, weekTime, due, notice, estimated, effort, risk, userBoxes, users, trigger });
           if (built.error) {
             error.textContent = built.error;
             return;
@@ -1729,6 +1919,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       weekdays.fieldset,
       h("div", { class: "row" }, weeksField, timeField),
       triggeredHint,
+      trigger.section,
       editing ? field(this._t("form.lastDone"), lastDone, this._t("form.lastDoneHint")) : null,
       h("div", { class: "row" }, field(this._t("form.notice"), notice, this._t("form.noticeHint")), field(this._t("form.estimated"), estimated)),
       field(this._t("form.effort"), effort),
@@ -1786,11 +1977,18 @@ class HouseholdMaintenancePanel extends HTMLElement {
     if (notice.error) return { error: this._t("form.noticeError") };
     const estimated = parseInteger(f.estimated.value, ...ESTIMATED_MINUTES);
     if (estimated.error) return { error: this._t("form.estimatedError", { min: ESTIMATED_MINUTES[0], max: ESTIMATED_MINUTES[1] }) };
+    let trigger = null;
+    if (type === "triggered" && f.trigger) {
+      const builtTrigger = f.trigger.getTrigger();
+      if (builtTrigger.error) return { error: builtTrigger.error };
+      trigger = builtTrigger.trigger;
+    }
     const values = {
       title,
       description: f.description.value.trim() || null,
       area_id: f.area.value || null,
       recurrence,
+      trigger,
       advance_notice_days: notice.value === null ? 7 : notice.value,
       estimated_minutes: estimated.value,
       effort: f.effort.value,
@@ -1816,6 +2014,9 @@ class HouseholdMaintenancePanel extends HTMLElement {
     }
     const recurrenceChanged = JSON.stringify(values.recurrence) !== JSON.stringify(task.recurrence);
     if (recurrenceChanged) changes.recurrence = values.recurrence;
+    const beforeTrigger = task.trigger || null;
+    const afterTrigger = values.trigger || null;
+    if (JSON.stringify(beforeTrigger) !== JSON.stringify(afterTrigger)) changes.trigger = afterTrigger;
     if (values.assignees) {
       const known = new Set((this._users || []).map((u) => u.id));
       const before = (task.assignees || []).filter((id) => known.has(id)).sort();
@@ -1968,6 +2169,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     if (values.title !== undefined) base.title = values.title;
     if (values.estimated !== undefined) base.estimated_minutes = values.estimated;
     if (values.assignees !== undefined) base.assignees = values.assignees;
+    if (values.trigger !== undefined) base.trigger = values.trigger;
     if (!areas.length) return [base];
     return areas.map((areaId) => ({ ...base, area_id: areaId }));
   }
@@ -2078,6 +2280,15 @@ class HouseholdMaintenancePanel extends HTMLElement {
             error.textContent = this._t("form.estimatedError", { min: ESTIMATED_MINUTES[0], max: ESTIMATED_MINUTES[1] });
             return;
           }
+          let triggerValue;
+          if (trigger) {
+            const builtTrigger = trigger.getTrigger();
+            if (builtTrigger.error) {
+              error.textContent = builtTrigger.error;
+              return;
+            }
+            triggerValue = builtTrigger.trigger;
+          }
           const items = this._activationItems(template, {
             areas: this._checkedAreas(areaBoxes.boxes),
             due: due.value,
@@ -2087,6 +2298,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
             title: title.value.trim() || defaults.title,
             estimated: estimatedParsed.value,
             assignees: userBoxes.filter(({ box }) => box.checked).map(({ user }) => user.id),
+            trigger: triggerValue,
           });
           if (items.length > MAX_ACTIVATION_ITEMS) {
             error.textContent = this._t("activate.tooMany", { total: items.length, max: MAX_ACTIVATION_ITEMS });
@@ -2114,6 +2326,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       type === "interval" ? field(this._t("activate.frequency"), freq, freqHint) : null,
       type === "weekly" ? weekdays.fieldset : null,
       type === "weekly" ? h("div", { class: "row" }, weeksField, timeField) : null,
+      trigger ? trigger.section : null,
       field(this._t("activate.estimated"), estimated),
       assignees,
       error,

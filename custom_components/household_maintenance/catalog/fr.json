@@ -130,7 +130,14 @@
     },
     {
       "id": "kitchen-dishwasher-empty",
-      "revision": 1,
+      "revision": 2,
+      "trigger_hint": {
+        "type": "cycle_end",
+        "start_above_w": 10,
+        "start_for_min": 5,
+        "end_below_w": 3,
+        "end_for_min": 5
+      },
       "retired": false,
       "category": "kitchen",
       "room_kinds": [
@@ -997,7 +1004,14 @@
     },
     {
       "id": "laundry-hang",
-      "revision": 1,
+      "revision": 2,
+      "trigger_hint": {
+        "type": "cycle_end",
+        "start_above_w": 10,
+        "start_for_min": 5,
+        "end_below_w": 3,
+        "end_for_min": 5
+      },
       "retired": false,
       "category": "laundry",
       "room_kinds": [
@@ -1221,7 +1235,14 @@
     },
     {
       "id": "laundry-dryer-lint",
-      "revision": 1,
+      "revision": 2,
+      "trigger_hint": {
+        "type": "cycle_end",
+        "start_above_w": 10,
+        "start_for_min": 5,
+        "end_below_w": 3,
+        "end_for_min": 5
+      },
       "retired": false,
       "category": "laundry",
       "room_kinds": [
