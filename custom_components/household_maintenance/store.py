@@ -30,6 +30,8 @@ class _MaintenanceStorage(Store[dict[str, Any]]):
             data = model.migrate_v2_to_v3(data)
         if old_major_version < 4:
             data = model.migrate_v3_to_v4(data)
+        if old_major_version < 5:
+            data = model.migrate_v4_to_v5(data)
         return data
 
 
@@ -100,9 +102,17 @@ class MaintenanceStore:
         *,
         area_ids: Collection[str] | None = None,
         user_ids: Collection[str] | None = None,
+        entity_ids: Collection[str] | None = None,
     ) -> dict:
         now = dt_util.now()
-        task = model.build_task(payload, task_id=str(uuid4()), now=now, area_ids=area_ids, user_ids=user_ids)
+        task = model.build_task(
+            payload,
+            task_id=str(uuid4()),
+            now=now,
+            area_ids=area_ids,
+            user_ids=user_ids,
+            entity_ids=entity_ids,
+        )
         async with self._lock:
             self._data["tasks"].append(task)
             await self._async_save()
@@ -115,6 +125,7 @@ class MaintenanceStore:
         language: Any = None,
         area_ids: Collection[str] | None = None,
         user_ids: Collection[str] | None = None,
+        entity_ids: Collection[str] | None = None,
     ) -> list[dict]:
         """Create one task per activation item, all or nothing.
 
@@ -137,6 +148,7 @@ class MaintenanceStore:
                         now=now,
                         area_ids=area_ids,
                         user_ids=user_ids,
+                        entity_ids=entity_ids,
                     )
                 )
             except ValueError as exc:
@@ -153,10 +165,13 @@ class MaintenanceStore:
         *,
         area_ids: Collection[str] | None = None,
         user_ids: Collection[str] | None = None,
+        entity_ids: Collection[str] | None = None,
     ) -> dict:
         return await self._async_replace(
             task_id,
-            lambda task, now: model.apply_changes(task, changes, now=now, area_ids=area_ids, user_ids=user_ids),
+            lambda task, now: model.apply_changes(
+                task, changes, now=now, area_ids=area_ids, user_ids=user_ids, entity_ids=entity_ids
+            ),
         )
 
     async def async_frequency_decision(self, task_id: str, accept: Any) -> dict:
@@ -176,6 +191,31 @@ class MaintenanceStore:
 
     async def async_trigger(self, task_id: str) -> dict:
         return await self._async_replace(task_id, lambda task, now: model.apply_trigger(task, now=now))
+
+    def get_task(self, task_id: str) -> dict | None:
+        """Return a copy of one stored task, or ``None`` when it is unknown."""
+        for task in self._data["tasks"]:
+            if task["id"] == task_id:
+                return task
+        return None
+
+    def trigger_tasks(self) -> list[dict[str, Any]]:
+        """Return the stored tasks that are bound to an entity trigger."""
+        return [task for task in self._data["tasks"] if task.get("trigger")]
+
+    async def async_save_trigger_state(self, task_id: str, state: dict[str, Any]) -> bool:
+        """Persist a trigger state, only rewriting the store when it changed.
+
+        Returns ``True`` when the store was written (E2: no write per sample).
+        """
+        async with self._lock:
+            index = self._index(task_id)
+            task = self._data["tasks"][index]
+            if task.get("trigger_state") == state:
+                return False
+            task["trigger_state"] = state
+            await self._async_save()
+            return True
 
     async def async_delete(self, task_id: str) -> None:
         async with self._lock:

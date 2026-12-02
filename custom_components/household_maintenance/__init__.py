@@ -1,6 +1,7 @@
 """Home Assistant entry point for the local Household Maintenance integration."""
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,8 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
+from homeassistant.util import dt as dt_util
 
 from . import catalog as catalog_module
 from . import model
@@ -107,10 +110,10 @@ def _send_exception(connection: websocket_api.ActiveConnection, msg: dict, exc: 
 
 
 async def _known_references(hass: HomeAssistant) -> dict[str, set[str]]:
-    """Ids that ``area_id`` and ``assignees`` may reference."""
+    """Ids that ``area_id``, ``assignees`` and an entity trigger may reference."""
     areas = {area.id for area in ar.async_get(hass).async_list_areas()}
     users = {user.id for user in await hass.auth.async_get_users() if user.is_active and not user.system_generated}
-    return {"area_ids": areas, "user_ids": users}
+    return {"area_ids": areas, "user_ids": users, "entity_ids": set(hass.states.async_entity_ids())}
 
 
 @websocket_api.websocket_command(_SUBSCRIBE_SCHEMA)
@@ -178,6 +181,139 @@ def websocket_catalog(hass: HomeAssistant, connection: websocket_api.ActiveConne
     )
 
 
+def _trigger_value(trigger: dict[str, Any], state: Any) -> Any:
+    """Extract the value the trigger state machine expects from a HA state."""
+    if state is None:
+        return None
+    if state.state in ("unavailable", "unknown"):
+        return None
+    if trigger["type"] == model.TRIGGER_TYPE_STATE:
+        return state.state
+    try:
+        return float(state.state)
+    except (TypeError, ValueError):
+        return None
+
+
+def _cancel_trigger_timer(data: dict[str, Any], task_id: str) -> None:
+    timers = data.get("trigger_timers")
+    if not timers:
+        return
+    cancel = timers.pop(task_id, None)
+    if cancel is not None:
+        cancel()
+
+
+def _schedule_trigger_timer(
+    hass: HomeAssistant, task_id: str, trigger: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Schedule one wake-up at the next cycle deadline, if any (E2)."""
+    data = hass.data.get(DOMAIN)
+    if data is None:
+        return
+    _cancel_trigger_timer(data, task_id)
+    deadline = model.trigger_next_deadline(trigger, state)
+    if deadline is None:
+        return
+
+    @callback
+    def _wake(_now: Any) -> None:
+        hass.async_create_task(_async_process_trigger(hass, task_id))
+
+    data.setdefault("trigger_timers", {})[task_id] = async_track_point_in_time(hass, _wake, deadline)
+
+
+async def _async_process_trigger(hass: HomeAssistant, task_id: str) -> None:
+    """Advance one task trigger from the entity's current value."""
+    data = hass.data.get(DOMAIN)
+    if data is None:
+        return
+    store = _store(hass)
+    task = store.get_task(task_id)
+    if task is None or not task.get("trigger"):
+        return
+    trigger = task["trigger"]
+    value = _trigger_value(trigger, hass.states.get(trigger["entity_id"]))
+    state, fired = model.advance_trigger(
+        trigger, task.get("trigger_state"), value, now=dt_util.now()
+    )
+    await store.async_save_trigger_state(task_id, state)
+    if fired:
+        try:
+            await _async_apply(hass, "trigger", {"task_id": task_id}, None)
+        except (KeyError, ValueError):
+            pass
+        current = store.get_task(task_id)
+        if current is not None and current.get("trigger"):
+            _schedule_trigger_timer(hass, task_id, current["trigger"], current.get("trigger_state") or state)
+        return
+    _schedule_trigger_timer(hass, task_id, trigger, state)
+
+
+async def _async_prime_trigger(hass: HomeAssistant, task: dict[str, Any]) -> None:
+    """Set the baseline of a newly subscribed trigger without firing (E2)."""
+    data = hass.data.get(DOMAIN)
+    if data is None:
+        return
+    trigger = task["trigger"]
+    value = _trigger_value(trigger, hass.states.get(trigger["entity_id"]))
+    state = model.prime_trigger(trigger, task.get("trigger_state"), value, now=dt_util.now())
+    await _store(hass).async_save_trigger_state(task["id"], state)
+    _schedule_trigger_timer(hass, task["id"], trigger, state)
+
+
+async def _async_sync_trigger_listeners(hass: HomeAssistant) -> None:
+    """Subscribe to the entities of every task trigger (A16, E1).
+
+    Existing subscriptions are kept unless the trigger changed, so an
+    unrelated task mutation does not reset a running cycle.
+    """
+    data = hass.data.get(DOMAIN)
+    if data is None:
+        return
+    store = _store(hass)
+    wanted = {
+        task["id"]: (task, json.dumps(task["trigger"], sort_keys=True))
+        for task in store.trigger_tasks()
+    }
+    listeners: dict[str, tuple[str, Any]] = data.setdefault("trigger_listeners", {})
+    for task_id in list(listeners):
+        signature = listeners[task_id][0]
+        if task_id not in wanted or wanted[task_id][1] != signature:
+            _cancel_trigger_timer(data, task_id)
+            listeners.pop(task_id)[1]()
+
+    for task_id, (task, signature) in wanted.items():
+        if task_id in listeners:
+            continue
+
+        def _make_callback(bound_task_id: str):
+            async def _on_state_change(_event: Event) -> None:
+                await _async_process_trigger(hass, bound_task_id)
+
+            return _on_state_change
+
+        entity_id = task["trigger"]["entity_id"]
+        listeners[task_id] = (
+            signature,
+            async_track_state_change_event(hass, [entity_id], _make_callback(task_id)),
+        )
+        await _async_prime_trigger(hass, task)
+
+
+def _async_remove_trigger_listeners(hass: HomeAssistant) -> None:
+    """Cancel every trigger subscription and pending timer (A16)."""
+    data = hass.data.get(DOMAIN)
+    if data is None:
+        return
+    for _signature, cancel in data.get("trigger_listeners", {}).values():
+        cancel()
+    data["trigger_listeners"] = {}
+    for cancel in data.get("trigger_timers", {}).values():
+        cancel()
+    data["trigger_timers"] = {}
+
+
 async def _async_apply(hass: HomeAssistant, operation: str, data: dict, user_id: str | None) -> dict[str, Any]:
     """Run one task operation and announce it on the event bus.
 
@@ -194,6 +330,7 @@ async def _async_apply(hass: HomeAssistant, operation: str, data: dict, user_id:
         tasks = await store.async_activate(
             data["items"], language=_language(hass, data), **await _known_references(hass)
         )
+        await _async_sync_trigger_listeners(hass)
         hass.bus.async_fire(EVENT_UPDATED, {"action": operation, "task_ids": [task["id"] for task in tasks]})
         return {"tasks": tasks}
     elif operation == "update":
@@ -207,6 +344,7 @@ async def _async_apply(hass: HomeAssistant, operation: str, data: dict, user_id:
     else:
         await store.async_delete(data["task_id"])
         result = {"task_id": data["task_id"]}
+    await _async_sync_trigger_listeners(hass)
     hass.bus.async_fire(EVENT_UPDATED, {"action": operation, "task_id": result.get("id", data.get("task_id"))})
     return result
 
@@ -398,6 +536,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_options_update_listener))
     _async_register_services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await _async_sync_trigger_listeners(hass)
     return True
 
 
@@ -405,6 +544,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload the due sensor and the actions, then release the task store."""
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
+    _async_remove_trigger_listeners(hass)
     for service in (SERVICE_TRIGGER, SERVICE_COMPLETE):
         hass.services.async_remove(DOMAIN, service)
     frontend.async_remove_panel(hass, PANEL_PATH, warn_if_unknown=False)

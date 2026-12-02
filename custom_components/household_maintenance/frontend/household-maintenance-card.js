@@ -48,6 +48,8 @@ const I18N = {
     "card.open": "Ouvrir le panel Maintenance",
     "card.openMore": "Ouvrir le panel Maintenance (+{n} autres)",
     "card.estimated": "≈ {min} min",
+    "card.triggerLinked": "Linked to {name}",
+    "card.triggerLinked": "Relié à {name}",
     "card.done": "Fait",
     "card.doneAria": "Marquer « {title} » comme faite",
     "card.minutesPlaceholder": "min",
@@ -182,6 +184,12 @@ function recurrenceText(recurrence, t, hass) {
   if (recurrence.type === "once") return t("recurrence.once");
   if (recurrence.type === "triggered") return t("recurrence.triggered");
   return recurrence.type;
+}
+
+function cardEntityName(hass, entityId) {
+  const state = hass && hass.states && hass.states[entityId];
+  const name = state && state.attributes && state.attributes.friendly_name;
+  return name || entityId || "";
 }
 
 // Validates a card configuration and fills in the defaults. Throws an Error
@@ -514,6 +522,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
           h("span", { class: "badge", text: this._t(`status.${task.status}`) || task.status }),
           area ? h("span", { text: area }) : null,
           task.estimated_minutes ? h("span", { text: this._t("card.estimated", { min: task.estimated_minutes }) }) : null,
+          task.trigger ? h("span", { text: this._t("card.triggerLinked", { name: cardEntityName(this._hass, task.trigger.entity_id) }) }) : null,
           h("span", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
         ),
       ),
