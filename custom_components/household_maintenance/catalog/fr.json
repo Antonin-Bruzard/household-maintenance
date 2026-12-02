@@ -128,7 +128,7 @@
           ]
         }
       ],
-      "icon": "mdi:sink"
+      "icon": "mdi:dishwasher"
     },
     {
       "id": "kitchen-dishwasher-empty",
@@ -236,7 +236,7 @@
           ]
         }
       ],
-      "icon": "mdi:dishwasher"
+      "icon": "mdi:dishwasher-alert"
     },
     {
       "id": "kitchen-hood-filter",
@@ -1016,7 +1016,7 @@
           ]
         }
       ],
-      "icon": "mdi:mop"
+      "icon": "mdi:broom"
     },
     {
       "id": "laundry-hang",
@@ -1192,7 +1192,7 @@
           ]
         }
       ],
-      "icon": "mdi:washing-machine"
+      "icon": "mdi:washing-machine-alert"
     },
     {
       "id": "laundry-washer-seal-drum",
@@ -1251,7 +1251,7 @@
           ]
         }
       ],
-      "icon": "mdi:washing-machine"
+      "icon": "mdi:washing-machine-alert"
     },
     {
       "id": "laundry-dryer-lint",
@@ -1321,7 +1321,7 @@
           ]
         }
       ],
-      "icon": "mdi:tumble-dryer"
+      "icon": "mdi:tumble-dryer-alert"
     },
     {
       "id": "laundry-bed-sheets",
@@ -1493,7 +1493,7 @@
           ]
         }
       ],
-      "icon": "mdi:towel"
+      "icon": "mdi:bathtub-outline"
     },
     {
       "id": "waste-take-out-green",
@@ -1784,7 +1784,7 @@
           ]
         }
       ],
-      "icon": "mdi:window-closed"
+      "icon": "mdi:window-open-variant"
     },
     {
       "id": "outdoor-gutters",
@@ -1859,7 +1859,7 @@
           ]
         }
       ],
-      "icon": "mdi:water"
+      "icon": "mdi:home-roof"
     },
     {
       "id": "equipment-boiler-service",
@@ -2637,7 +2637,7 @@
           ]
         }
       ],
-      "icon": "mdi:water"
+      "icon": "mdi:fountain"
     },
     {
       "id": "outdoor-solar-panels-clean",
