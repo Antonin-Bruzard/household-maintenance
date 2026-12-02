@@ -315,6 +315,15 @@ def onboard_admin() -> str:
     # Complete the core-config onboarding stage so this is a normal initialized
     # Core instance, while deliberately leaving all optional cloud features off.
     request_json("/api/onboarding/core_config", {}, token)
+    # Finish the remaining onboarding steps too. Until every step is done,
+    # IndexView redirects "/" to /onboarding.html and the app index (which is
+    # where add_extra_js_url URLs are rendered) is not reachable.
+    request_json(
+        "/api/onboarding/integration",
+        {"client_id": CLIENT_ID, "redirect_uri": CLIENT_ID},
+        token,
+    )
+    request_json("/api/onboarding/analytics", {}, token)
     print("Created a local disposable Home Assistant administrator.")
     return token
 
@@ -462,7 +471,11 @@ def assert_versioned_frontend(token: str, ws: HomeAssistantWebSocket) -> None:
         fail(f"Panel module URL is not versioned: {custom.get('module_url')!r} != {panel_url!r}")
     index = get_text("/", token)
     if card_url not in index:
-        fail(f"The extra JS URL served to the frontend is not versioned: {card_url!r} missing from index")
+        on_onboarding = "onboarding" in index.lower()
+        fail(
+            f"The extra JS URL served to the frontend is not versioned: {card_url!r} "
+            f"missing from index (onboarding page: {on_onboarding})"
+        )
     # The query string must not break the static file serving.
     get_text(panel_url, token)
     get_text(card_url, token)
