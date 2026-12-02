@@ -1359,7 +1359,7 @@ def activate_template(
         "effort": defaults["effort"],
         "concrete_risk": defaults["concrete_risk"],
     }
-    for key in ("area_id", "assignees", "due_at", "trigger"):
+    for key in ("area_id", "assignees", "due_at", "trigger", "icon"):
         if key in item:
             payload[key] = item[key]
     if "grace_days" in item:

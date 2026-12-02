@@ -397,5 +397,50 @@ class CatalogIconTest(unittest.TestCase):
             catalog.validate_template(template)
 
 
+_TEMPLATE_WITH_ICON = {
+    "id": "kitchen-hood-filter",
+    "revision": 1,
+    "retired": False,
+    "category": "kitchen",
+    "room_kinds": ["kitchen"],
+    "defaults": {
+        "title": "Clean the filter",
+        "description": None,
+        "recurrence": {"type": "interval", "days": 45},
+        "advance_notice_days": 7,
+        "estimated_minutes": 15,
+        "effort": "low",
+        "concrete_risk": False,
+    },
+    "frequency": {"min_days": 30, "max_days": 60, "reason": "R"},
+    "recommendations": {"why": "Because.", "steps": ["a", "b", "c"], "materials": [], "precautions": []},
+    "sources": [{"title": "S", "url": "https://example.com/x", "covers": ["frequency"]}],
+    "icon": "mdi:air-filter",
+}
+
+
+class ActivationIconTest(unittest.TestCase):
+    def test_explicit_icon_is_kept(self) -> None:
+        task = model.activate_template(
+            deepcopy(_TEMPLATE_WITH_ICON),
+            {"template_id": "kitchen-hood-filter", "icon": "mdi:pot"},
+            task_id="t",
+            now=NOW,
+        )
+        self.assertEqual(task["icon"], "mdi:pot")
+        self.assertEqual(model.present(task, NOW)["display_icon"], "mdi:pot")
+
+    def test_no_icon_falls_back_to_template_icon(self) -> None:
+        task = model.activate_template(
+            deepcopy(_TEMPLATE_WITH_ICON),
+            {"template_id": "kitchen-hood-filter"},
+            task_id="t",
+            now=NOW,
+        )
+        self.assertIsNone(task["icon"])
+        presented = model.present(task, NOW, {"kitchen-hood-filter": _TEMPLATE_WITH_ICON})
+        self.assertEqual(presented["display_icon"], "mdi:air-filter")
+
+
 if __name__ == "__main__":
     unittest.main()
