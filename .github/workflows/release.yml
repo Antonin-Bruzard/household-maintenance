@@ -52,4 +52,14 @@ jobs:
           fi
 
           printf '%s' "$notes" | gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "$tag" --notes-file -
+            --target "$GITHUB_SHA" --title "$tag" --notes-file - --latest
+
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ $latest != "$tag" ]]; then
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --latest
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          fi
+          if [[ $latest != "$tag" ]]; then
+            echo "::error::Release $tag is not the latest ($latest)"
+            exit 1
+          fi
