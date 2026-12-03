@@ -62,6 +62,7 @@ const I18N = {
     "card.doneComplete": "« {title} » : fait{duration}.",
     "card.durationSuffix": " en {min} min",
     "card.member": "Membre",
+    "card.memberDoneBy": "Fait par",
     "card.memberRequired": "Choisissez un membre.",
     "card.minutesOptional": "Facultatif.",
     "card.validate": "Valider",
@@ -132,6 +133,7 @@ const I18N = {
     "card.doneComplete": "“{title}”: done{duration}.",
     "card.durationSuffix": " in {min} min",
     "card.member": "Member",
+    "card.memberDoneBy": "Done by",
     "card.memberRequired": "Choose a member.",
     "card.minutesOptional": "Optional.",
     "card.validate": "Validate",
@@ -291,6 +293,40 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
+function memberInitial(name) {
+  const trimmed = String(name || "").trim();
+  return trimmed ? Array.from(trimmed)[0].toUpperCase() : "?";
+}
+
+function safePictureUrl(value) {
+  if (typeof value !== "string") return null;
+  if (/^https?:\/\//i.test(value) || value.startsWith("/")) return value;
+  return null;
+}
+
+function memberAvatarNode(member, hass) {
+  const avatar = h("div", { class: "member-tile-avatar" });
+  let picture = null;
+  if (member && member.person_entity_id && hass && hass.states) {
+    const state = hass.states[member.person_entity_id];
+    if (state && state.attributes) picture = safePictureUrl(state.attributes.entity_picture);
+  }
+  const fallback = () => {
+    avatar.replaceChildren();
+    if (member && member.color) avatar.setAttribute("style", `--member-color:${member.color}`);
+    if (member && member.icon) avatar.append(h("ha-icon", { icon: member.icon }));
+    else avatar.append(h("span", { class: "member-tile-initial", text: memberInitial(member && member.name) }));
+  };
+  if (picture) {
+    const img = h("img", { class: "member-tile-img", src: picture, alt: "" });
+    img.addEventListener("error", fallback);
+    avatar.append(img);
+  } else {
+    fallback();
+  }
+  return avatar;
+}
+
 function errorText(err, language) {
   const t = (key, params) => {
     const dict = I18N[language] || I18N.fr;
@@ -387,6 +423,28 @@ const STYLE = `
   .form-error { margin: 0; color: var(--error-color, #db4437); }
   .form-error:empty { display: none; }
   .shortcuts { display: flex; gap: 6px; margin-top: 6px; }
+  .member-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+  .member-tile {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    min-width: 64px; min-height: 88px; padding: 10px 8px;
+    border: 2px solid var(--divider-color, rgba(0, 0, 0, 0.12)); border-radius: 12px;
+    cursor: pointer; background: var(--card-background-color, #fff);
+    color: var(--primary-text-color, #212121);
+  }
+  .member-tile[aria-checked="true"] {
+    border-color: var(--primary-color, #03a9f4);
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 16%, transparent);
+  }
+  .member-tile-avatar {
+    width: 44px; height: 44px; border-radius: 50%; flex: none;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+    background: var(--member-color, var(--secondary-text-color, #616161));
+    color: #fff;
+  }
+  .member-tile-avatar ha-icon { --mdc-icon-size: 24px; color: #fff; }
+  .member-tile-img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; display: block; }
+  .member-tile-initial { font-size: 20px; font-weight: 600; }
+  .member-tile-name { max-width: 72px; font-size: 13px; line-height: 1.2; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;
 
 class HouseholdMaintenanceCard extends HTMLElement {
@@ -592,12 +650,61 @@ class HouseholdMaintenanceCard extends HTMLElement {
     const active = this._activeMembers();
     if (!active.length) return { element: null, activeCount: 0, getValue: () => null };
     const preselected = selectedId && active.some((m) => m.id === selectedId) ? selectedId : "";
-    const options = [];
-    if (!preselected) options.push(h("option", { value: "", text: this._t("card.memberRequired") }));
-    for (const member of active) options.push(h("option", { value: member.id, text: member.name }));
-    const select = h("select", { name: `${prefix}-member` }, options);
-    select.value = preselected;
-    return { element: select, activeCount: active.length, getValue: () => select.value || null };
+    let selected = preselected;
+    let focusedIndex = 0;
+    const group = h("div", { class: "member-tiles", role: "radiogroup", "aria-label": this._t("card.memberDoneBy") });
+    const tiles = active.map((member) => ({
+      id: member.id,
+      node: h(
+        "div",
+        {
+          class: "member-tile",
+          role: "radio",
+          onclick: () => choose(member.id),
+          onkeydown: (ev) => keydown(member.id, ev),
+        },
+        memberAvatarNode(member, this._hass),
+        h("span", { class: "member-tile-name", text: member.name }),
+      ),
+    }));
+    for (const tile of tiles) group.append(tile.node);
+    if (selected) {
+      const index = tiles.findIndex((tile) => tile.id === selected);
+      if (index >= 0) focusedIndex = index;
+    }
+    const paint = () => {
+      tiles.forEach((tile, index) => {
+        tile.node.setAttribute("aria-checked", String(tile.id === selected));
+        tile.node.tabIndex = index === focusedIndex ? 0 : -1;
+      });
+    };
+    const choose = (id) => {
+      selected = id;
+      const index = tiles.findIndex((tile) => tile.id === id);
+      if (index >= 0) focusedIndex = index;
+      paint();
+      group.dispatchEvent(new CustomEvent("change"));
+    };
+    const keydown = (id, ev) => {
+      const index = tiles.findIndex((tile) => tile.id === id);
+      const key = ev.key;
+      if (key === "ArrowRight" || key === "ArrowDown") {
+        ev.preventDefault();
+        focusedIndex = (index + 1) % tiles.length;
+        paint();
+        tiles[focusedIndex].node.focus();
+      } else if (key === "ArrowLeft" || key === "ArrowUp") {
+        ev.preventDefault();
+        focusedIndex = (index - 1 + tiles.length) % tiles.length;
+        paint();
+        tiles[focusedIndex].node.focus();
+      } else if (key === " " || key === "Enter") {
+        ev.preventDefault();
+        choose(id);
+      }
+    };
+    paint();
+    return { element: group, activeCount: active.length, getValue: () => selected || null };
   }
 
   _shortcutUntil(task, days) {
