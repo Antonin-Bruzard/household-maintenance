@@ -255,9 +255,9 @@ test("the Fait popup preselects last_member_id and validates with member_id", as
 
   panel._openDoneDialog({ id: "9", title: "Task", display_icon: "mdi:broom" });
 
-  const memberSelect = findAll(panel._dialog, (n) => n.tagName === "select")[0];
-  assert.ok(memberSelect, "a member select must be present");
-  assert.equal(memberSelect.value, "m1", "last_member_id must be preselected");
+  const radios = findAll(panel._dialog, (n) => n.getAttribute("role") === "radio");
+  assert.ok(radios.length === 1, "one member tile must be present");
+  assert.equal(radios[0].getAttribute("aria-checked"), "true", "last_member_id must be preselected");
 
   const validate = findByText(panel._dialog, "Validate")[0];
   assert.ok(validate, "the Validate button must be present");
@@ -284,6 +284,8 @@ test("without active members the Fait popup has no selector and sends no member_
 
   const selects = findAll(panel._dialog, (n) => n.tagName === "select");
   assert.equal(selects.length, 0, "no member selector when no active member exists");
+  const radios = findAll(panel._dialog, (n) => n.getAttribute("role") === "radio");
+  assert.equal(radios.length, 0, "no member tile when no active member exists");
 
   const validate = findByText(panel._dialog, "Validate")[0];
   assert.equal(validate.disabled, false);
