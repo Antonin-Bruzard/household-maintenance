@@ -10,6 +10,15 @@ and this project follows [Semantic Versioning](https://semver.org/).
 ### Other
 - Releases are now always marked as the latest GitHub release.
 
+## [1.6.0] - 2026-12-03
+
+### Features
+- **Lighter card, configurable content.** Each task row now shows the icon, title, status pill, a short relative due date ("3 d late" for overdue tasks only, "due 2 d ago" for tasks still to do, "in 2 days", a short date beyond 14 days; the full date is the tooltip), the area pill and the estimated duration, plus the **Fait** and **Reporter** buttons. The recurrence, the linked sensor and the absolute due date are hidden by default.
+- **New `show` option.** Booleans `status`, `due`, `area`, `duration`, `recurrence`, `trigger` and `postpone` choose what the card shows; the visual editor has a "Contenu affiché" section. Unknown keys and non-boolean values are rejected with a configuration error. Configurations without `show` use the defaults above.
+
+### Fixes
+- The English "Linked to {name}" label of the linked sensor was missing.
+
 ## [1.5.4] - 2026-12-03
 
 ### Fixes

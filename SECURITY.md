@@ -12,7 +12,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 
 ## Entrées
 
-- **S2** : toute entrée externe (commande WebSocket, action HA, configuration de carte, fichier du catalogue, `.storage` relu) est validée au point d'entrée : type, taille, format, valeurs permises. Pour ce projet : les schémas voluptuous de `__init__.py` fixent les clés, `model.py` valide les valeurs (Source : `__init__.py:42-43`), `catalog.py` valide le catalogue strictement (Source : README « Schema »), la carte rejette une config invalide (Source : README « Lovelace card »). Les tâches relues de `.storage` sont validées au conteneur (`store.py:47-53`) puis une par une par `model.validate_stored_task` (récurrence de chaque type, ancre `weekly`), qui lève `ValueError` sur corruption (AUD-13).
+- **S2** : toute entrée externe (commande WebSocket, action HA, configuration de carte, fichier du catalogue, `.storage` relu) est validée au point d'entrée : type, taille, format, valeurs permises. Pour ce projet : les schémas voluptuous de `__init__.py` fixent les clés, `model.py` valide les valeurs (Source : `__init__.py:42-43`), `catalog.py` valide le catalogue strictement (Source : README « Schema »), la carte rejette une config invalide, y compris les clés inconnues et valeurs non booléennes de `show` (Source : README « Lovelace card »). Les tâches relues de `.storage` sont validées au conteneur (`store.py:47-53`) puis une par une par `model.validate_stored_task` (récurrence de chaque type, ancre `weekly`), qui lève `ValueError` sur corruption (AUD-13).
 
 ## Injections
 

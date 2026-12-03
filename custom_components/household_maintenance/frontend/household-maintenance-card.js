@@ -20,6 +20,9 @@ const CARD_STATUSES = ["overdue", "due_today", "due", "upcoming"];
 const ATTENTION = new Set(CARD_STATUSES);
 const UNDO_TTL_MS = 60 * 1000;
 const MINUTE_SHORTCUTS = [5, 10, 15, 30];
+const SHOW_DEFAULTS = { status: true, due: true, area: true, duration: true, recurrence: false, trigger: false, postpone: true };
+const SHOW_KEYS = Object.keys(SHOW_DEFAULTS);
+const RELATIVE_MAX_DAYS = 14;
 const POSTPONE_DAYS = { tomorrow: 1, three_days: 3, one_week: 7 };
 
 const I18N = {
@@ -44,6 +47,9 @@ const I18N = {
     "config.title": "household-maintenance-card : « title » doit être un texte (vide pour masquer l'en-tête).",
     "config.statuses": "household-maintenance-card : « statuses » doit être une liste non vide parmi {list}.",
     "config.areas": "household-maintenance-card : « areas » doit être une liste d'identifiants de zone.",
+    "config.show": "household-maintenance-card : « show » doit être un objet de booléens.",
+    "config.showUnknown": "household-maintenance-card : clé inconnue dans « show » : {key}. Clés permises : {list}.",
+    "config.showValue": "household-maintenance-card : « show.{key} » doit être un booléen (true ou false).",
 
     "card.loading": "Chargement…",
     "card.empty": "Rien à faire bientôt.",
@@ -53,7 +59,11 @@ const I18N = {
     "card.openMore": "Ouvrir le panel Maintenance (+{n} autres)",
     "card.estimated": "≈ {min} min",
     "card.due": "Échéance {date}",
-    "card.triggerLinked": "Linked to {name}",
+    "card.dueTitle": "Échéance : {date}",
+    "card.overdueBy": "en retard de {days} j",
+    "card.overdueSince": "en retard depuis hier",
+    "card.dueAgo": "prévue il y a {days} j",
+    "card.dueYesterday": "prévue hier",
     "card.triggerLinked": "Relié à {name}",
     "card.done": "Fait",
     "card.doneAria": "Marquer « {title} » comme faite",
@@ -90,6 +100,14 @@ const I18N = {
     "editor.limit": "Nombre de tâches affichées",
     "editor.statuses": "Statuts affichés",
     "editor.areas": "Zones (aucune = toutes les tâches)",
+    "editor.show": "Contenu affiché",
+    "editor.show.status": "Statut",
+    "editor.show.due": "Échéance relative",
+    "editor.show.area": "Pièce",
+    "editor.show.duration": "Durée estimée",
+    "editor.show.recurrence": "Récurrence",
+    "editor.show.trigger": "Capteur lié",
+    "editor.show.postpone": "Bouton Reporter",
 
     "error.invalid_task": "Données refusées{detail}.",
     "error.unauthorized": "Action non autorisée pour cet utilisateur.",
@@ -118,6 +136,9 @@ const I18N = {
     "config.title": "household-maintenance-card : “title” must be text (empty to hide the header).",
     "config.statuses": "household-maintenance-card : “statuses” must be a non-empty list among {list}.",
     "config.areas": "household-maintenance-card : “areas” must be a list of area ids.",
+    "config.show": "household-maintenance-card : “show” must be an object of booleans.",
+    "config.showUnknown": "household-maintenance-card : unknown key in “show”: {key}. Allowed keys: {list}.",
+    "config.showValue": "household-maintenance-card : “show.{key}” must be a boolean (true or false).",
 
     "card.loading": "Loading…",
     "card.empty": "Nothing to do soon.",
@@ -127,6 +148,12 @@ const I18N = {
     "card.openMore": "Open the Maintenance panel (+{n} more)",
     "card.estimated": "≈ {min} min",
     "card.due": "Due {date}",
+    "card.dueTitle": "Due: {date}",
+    "card.triggerLinked": "Linked to {name}",
+    "card.overdueBy": "{days} d late",
+    "card.overdueSince": "late since yesterday",
+    "card.dueAgo": "due {days} d ago",
+    "card.dueYesterday": "due yesterday",
     "card.done": "Done",
     "card.doneAria": "Mark “{title}” as done",
     "card.minutesPlaceholder": "min",
@@ -162,6 +189,14 @@ const I18N = {
     "editor.limit": "Number of tasks shown",
     "editor.statuses": "Statuses shown",
     "editor.areas": "Areas (none = all tasks)",
+    "editor.show": "Displayed content",
+    "editor.show.status": "Status",
+    "editor.show.due": "Relative due date",
+    "editor.show.area": "Area",
+    "editor.show.duration": "Estimated duration",
+    "editor.show.recurrence": "Recurrence",
+    "editor.show.trigger": "Linked sensor",
+    "editor.show.postpone": "Postpone button",
 
     "error.invalid_task": "Data rejected{detail}.",
     "error.unauthorized": "Action not authorized for this user.",
@@ -249,6 +284,45 @@ function formatDate(hass, value, withTime = true) {
   const zone = timeZone(hass);
   const day = formatDatePart(hass, date, zone);
   return withTime ? `${day} ${formatTimePart(hass, date, zone)}` : day;
+}
+
+// Calendar day (in the HA time zone) as a day number, to count whole days.
+function dayNumber(date, zone) {
+  const parts = {};
+  for (const part of new Intl.DateTimeFormat("en-US", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone }).formatToParts(date)) {
+    parts[part.type] = part.value;
+  }
+  return Math.round(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)) / 86400000);
+}
+
+// Short relative due text: "" when nothing useful to add (today, done, unknown).
+// "Late" wording is reserved for the overdue status and counts from the end of
+// the ideal range (late_at); a task still "due" gets a neutral past phrase.
+function relativeDue(hass, task, now = new Date()) {
+  const status = task && task.status;
+  if (!task || !task.due_at || status === "done") return "";
+  const value = status === "overdue" && task.late_at ? task.late_at : task.due_at;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  let diff;
+  try {
+    const zone = timeZone(hass);
+    diff = dayNumber(date, zone) - dayNumber(now, zone);
+  } catch (_) {
+    return formatDate(hass, value, false);
+  }
+  if (diff === 0) return "";
+  if (diff < 0) {
+    const late = status === "overdue";
+    if (diff === -1) return tr(hass, late ? "card.overdueSince" : "card.dueYesterday");
+    return tr(hass, late ? "card.overdueBy" : "card.dueAgo", { days: -diff });
+  }
+  if (diff > RELATIVE_MAX_DAYS) return formatDate(hass, value, false);
+  try {
+    return new Intl.RelativeTimeFormat(formatLocale(hass), { numeric: diff === 1 ? "auto" : "always", style: "short" }).format(diff, "day");
+  } catch (_) {
+    return formatDate(hass, value, false);
+  }
 }
 
 function formatTime(hass, value) {
@@ -340,7 +414,14 @@ function normalizeConfig(config, language) {
   if (!Array.isArray(areas) || areas.some((area) => typeof area !== "string" || !area)) {
     throw new Error(t("config.areas"));
   }
-  return { ...config, limit, title, statuses: [...new Set(statuses)], areas: [...new Set(areas)] };
+  const rawShow = config.show === undefined || config.show === null ? {} : config.show;
+  if (typeof rawShow !== "object" || Array.isArray(rawShow)) throw new Error(t("config.show"));
+  for (const [key, value] of Object.entries(rawShow)) {
+    if (!SHOW_KEYS.includes(key)) throw new Error(t("config.showUnknown", { key, list: SHOW_KEYS.join(", ") }));
+    if (typeof value !== "boolean") throw new Error(t("config.showValue", { key }));
+  }
+  const show = { ...SHOW_DEFAULTS, ...rawShow };
+  return { ...config, limit, title, statuses: [...new Set(statuses)], areas: [...new Set(areas)], show };
 }
 
 function filterTasks(tasks, config) {
@@ -973,6 +1054,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
   }
 
   _row(task) {
+    const show = this._config.show;
     const button = h("button", {
       type: "button",
       text: this._t("card.done"),
@@ -980,8 +1062,8 @@ class HouseholdMaintenanceCard extends HTMLElement {
       "aria-label": this._t("card.doneAria", { title: task.title }),
       onclick: () => this._openDoneDialog(task),
     });
-    const area = this._area(task);
-    const postpone = this._postponable(task)
+    const area = show.area ? this._area(task) : "";
+    const postpone = show.postpone && this._postponable(task)
       ? h("button", {
           type: "button",
           text: this._t("card.postpone"),
@@ -990,6 +1072,8 @@ class HouseholdMaintenanceCard extends HTMLElement {
           onclick: () => this._openPostponeDialog(task),
         })
       : null;
+    const due = show.due ? relativeDue(this._hass, task) : "";
+    const recurrence = show.recurrence ? recurrenceText(task.recurrence, this._t, this._hass) : "";
     return h(
       "li",
       { class: "task", "data-status": task.status },
@@ -1001,7 +1085,8 @@ class HouseholdMaintenanceCard extends HTMLElement {
         h(
           "div",
           { class: "meta" },
-          h("span", { class: "badge", text: this._t(`status.${task.status}`) || task.status }),
+          show.status ? h("span", { class: "badge", text: this._t(`status.${task.status}`) || task.status }) : null,
+          due ? h("span", { class: "due", text: due, title: this._t("card.dueTitle", { date: formatDate(this._hass, task.due_at) }) }) : null,
           area
             ? h(
                 "span",
@@ -1010,10 +1095,9 @@ class HouseholdMaintenanceCard extends HTMLElement {
                 h("span", { class: "area-name", text: area, title: area }),
               )
             : null,
-          task.due_at && task.status !== "done" ? h("span", { text: this._t("card.due", { date: formatDate(this._hass, task.due_at) }) }) : null,
-          task.estimated_minutes ? h("span", { text: this._t("card.estimated", { min: task.estimated_minutes }) }) : null,
-          task.trigger ? h("span", { text: this._t("card.triggerLinked", { name: cardEntityName(this._hass, task.trigger.entity_id) }) }) : null,
-          h("span", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
+          show.duration && task.estimated_minutes ? h("span", { class: "duration", text: this._t("card.estimated", { min: task.estimated_minutes }) }) : null,
+          show.trigger && task.trigger ? h("span", { text: this._t("card.triggerLinked", { name: cardEntityName(this._hass, task.trigger.entity_id) }) }) : null,
+          recurrence ? h("span", { class: "recurrence", text: recurrence }) : null,
         ),
       ),
       h("span", { class: "done" }, button, postpone),
@@ -1085,6 +1169,12 @@ function buildEditorSchema(t) {
       },
     },
     { name: "areas", selector: { area: { multiple: true } } },
+    {
+      type: "expandable",
+      name: "show",
+      flatten: false,
+      schema: SHOW_KEYS.map((name) => ({ name, selector: { boolean: {} } })),
+    },
   ];
 }
 
@@ -1119,6 +1209,7 @@ class HouseholdMaintenanceCardEditor extends HTMLElement {
       limit: config.limit === undefined ? DEFAULT_LIMIT : config.limit,
       statuses: Array.isArray(config.statuses) ? config.statuses : [...CARD_STATUSES],
       areas: Array.isArray(config.areas) ? config.areas : [],
+      show: { ...SHOW_DEFAULTS, ...(config.show && typeof config.show === "object" ? config.show : {}) },
     };
   }
 
@@ -1129,7 +1220,10 @@ class HouseholdMaintenanceCardEditor extends HTMLElement {
       this._form.addEventListener("value-changed", (ev) => this._valueChanged(ev));
       this.replaceChildren(this._form);
     }
-    this._form.computeLabel = (schema) => tr(this._hass, `editor.${schema.name}`) || schema.name;
+    this._form.computeLabel = (schema) => {
+      const key = SHOW_KEYS.includes(schema.name) ? `editor.show.${schema.name}` : `editor.${schema.name}`;
+      return tr(this._hass, key) || schema.name;
+    };
     this._schema = buildEditorSchema((key) => tr(this._hass, key));
     this._form.hass = this._hass;
     this._form.schema = this._schema;

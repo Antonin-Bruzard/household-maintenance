@@ -69,6 +69,9 @@ statuses:
 areas:
   - cuisine
   - salon
+show:
+  recurrence: true   # show the recurrence again
+  postpone: false    # hide the Reporter button
 ```
 
 | Option | Default | Notes |
@@ -77,10 +80,26 @@ areas:
 | `title` | `Maintenance` | Card header text. `""` hides the whole header, task count included. |
 | `statuses` | `[overdue, due_today, due, upcoming]` | Statuses to show: a non-empty list taken from `overdue`, `due_today`, `due` and `upcoming`. Any other value is rejected with a configuration error. |
 | `areas` | `[]` | Home Assistant `area_id`s to show. An empty list shows every task, including tasks without an area; otherwise only tasks of these areas are shown. An area deleted from Home Assistant is ignored without an error. |
+| `show` | see below | Object of booleans choosing what each task row shows. Any unknown key, or a value that is not `true`/`false`, is rejected with a configuration error. Keys you omit keep their default. |
+
+`show` keys and defaults (the card is light by default: icon, title, status, relative due date, area and duration, plus the buttons):
+
+```yaml
+show:
+  status: true       # status pill
+  due: true          # relative due date: "3 d late" (overdue tasks only, counted from the end of the ideal range), "due 2 d ago" (task still to do), "in 2 days"; beyond 14 days, a short date in the Home Assistant format; the full date is the tooltip. Nothing is added for a task due today (the status pill already says it)
+  area: true         # area pill
+  duration: true     # estimated duration ("≈ 15 min")
+  recurrence: false  # recurrence text
+  trigger: false     # linked sensor
+  postpone: true     # Reporter button
+```
+
+The visual editor has a **Contenu affiché** section with one switch per key.
 
 Existing configurations with only `type` and `limit` keep working with the defaults above.
 
-The card, its visual editor and the card picker entry are bilingual, like the panel: French or English from the Home Assistant language. The card shows the first `limit` tasks of the computed order that match the filters, each with its display icon, title, status, area and estimated duration. The count in the header (« N à surveiller ») counts the tasks that match the filters, before `limit`. Every task has a **Fait** button that any user can press: it opens the same popup as the panel (household member and actual duration), and the result can be undone within 60 seconds. A dated task also has a **Reporter** button. The link at the bottom opens the panel (`/household-maintenance`).
+The card, its visual editor and the card picker entry are bilingual, like the panel: French or English from the Home Assistant language. The card shows the first `limit` tasks of the computed order that match the filters, each with its display icon, title, status, relative due date, area and estimated duration (see `show`). The count in the header (« N à surveiller ») counts the tasks that match the filters, before `limit`. Every task has a **Fait** button that any user can press: it opens the same popup as the panel (household member and actual duration), and the result can be undone within 60 seconds. A dated task also has a **Reporter** button. The link at the bottom opens the panel (`/household-maintenance`).
 
 The card is a summary only: creating, editing, deleting and sorting tasks happen in the panel.
 
