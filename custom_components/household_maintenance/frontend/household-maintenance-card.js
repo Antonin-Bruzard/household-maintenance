@@ -372,8 +372,16 @@ const STYLE = `
   .info { flex: 1 1 180px; min-width: 0; }
   .title { font-weight: 500; overflow-wrap: anywhere; }
   .meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 13px; color: var(--secondary-text-color, #616161); }
-  .badge { display: inline-flex; align-items: center; gap: 5px; color: var(--primary-text-color, #212121); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 500; padding: 2px 9px; border-radius: 999px;
+    border: 1px solid var(--status-color); color: var(--primary-text-color, #212121);
+  }
   .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--status-color); }
+  .badge.area { border-color: var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .badge.area::before { display: none; }
+  .badge.area ha-icon { --mdc-icon-size: 14px; color: var(--secondary-text-color, #616161); }
+  .badge.area .area-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .done { display: inline-flex; gap: 6px; align-items: center; }
   input {
     width: 76px; min-height: 36px; padding: 4px 8px; font: inherit; font-size: 14px;
@@ -883,6 +891,11 @@ class HouseholdMaintenanceCard extends HTMLElement {
     return area ? area.name || task.area_id : "";
   }
 
+  _areaIcon(areaId) {
+    const area = areaId && this._hass && this._hass.areas && this._hass.areas[areaId];
+    return area && area.icon ? area.icon : "mdi:home-outline";
+  }
+
   _postponable(task) {
     return Boolean(task.due_at) && task.status !== "done";
   }
@@ -917,7 +930,14 @@ class HouseholdMaintenanceCard extends HTMLElement {
           "div",
           { class: "meta" },
           h("span", { class: "badge", text: this._t(`status.${task.status}`) || task.status }),
-          area ? h("span", { text: area }) : null,
+          area
+            ? h(
+                "span",
+                { class: "badge area" },
+                h("ha-icon", { icon: this._areaIcon(task.area_id) }),
+                h("span", { class: "area-name", text: area, title: area }),
+              )
+            : null,
           task.estimated_minutes ? h("span", { text: this._t("card.estimated", { min: task.estimated_minutes }) }) : null,
           task.trigger ? h("span", { text: this._t("card.triggerLinked", { name: cardEntityName(this._hass, task.trigger.entity_id) }) }) : null,
           h("span", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
