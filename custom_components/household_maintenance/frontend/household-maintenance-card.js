@@ -52,6 +52,7 @@ const I18N = {
     "card.open": "Ouvrir le panel Maintenance",
     "card.openMore": "Ouvrir le panel Maintenance (+{n} autres)",
     "card.estimated": "≈ {min} min",
+    "card.due": "Échéance {date}",
     "card.triggerLinked": "Linked to {name}",
     "card.triggerLinked": "Relié à {name}",
     "card.done": "Fait",
@@ -125,6 +126,7 @@ const I18N = {
     "card.open": "Open the Maintenance panel",
     "card.openMore": "Open the Maintenance panel (+{n} more)",
     "card.estimated": "≈ {min} min",
+    "card.due": "Due {date}",
     "card.done": "Done",
     "card.doneAria": "Mark “{title}” as done",
     "card.minutesPlaceholder": "min",
@@ -184,6 +186,76 @@ function tr(hass, key, params) {
     }
   }
   return text;
+}
+
+function formatLocale(hass) {
+  return (hass && hass.locale && hass.locale.language) || (hass && hass.language) || lang(hass);
+}
+
+function timeZone(hass) {
+  const pref = hass && hass.locale && hass.locale.time_zone;
+  return pref === "server" && hass.config && hass.config.time_zone ? hass.config.time_zone : undefined;
+}
+
+// ---- dates: follow the Home Assistant profile (hass.locale) ---------------
+// date_format: language | system | DMY | MDY | YMD ; time_format: language |
+// system | 12 | 24. Explicit orders are numeric dd/mm/yyyy style with "/".
+
+function browserLocale() {
+  return (typeof navigator !== "undefined" && navigator && navigator.language) || undefined;
+}
+
+function localeSetting(hass, key) {
+  return (hass && hass.locale && hass.locale[key]) || "language";
+}
+
+function formatDatePart(hass, date, zone) {
+  const setting = localeSetting(hass, "date_format");
+  const numeric = { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone };
+  try {
+    const orders = { DMY: ["day", "month", "year"], MDY: ["month", "day", "year"], YMD: ["year", "month", "day"] };
+    if (orders[setting]) {
+      const parts = {};
+      for (const part of new Intl.DateTimeFormat("en-US", numeric).formatToParts(date)) parts[part.type] = part.value;
+      return orders[setting].map((type) => parts[type]).join("/");
+    }
+    return new Intl.DateTimeFormat(setting === "system" ? browserLocale() : formatLocale(hass), numeric).format(date);
+  } catch (_) {
+    return date.toLocaleDateString();
+  }
+}
+
+function formatTimePart(hass, date, zone) {
+  const setting = localeSetting(hass, "time_format");
+  try {
+    if (setting === "24") {
+      return new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }).format(date);
+    }
+    if (setting === "12") {
+      return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: zone }).format(date);
+    }
+    const locale = setting === "system" ? browserLocale() : formatLocale(hass);
+    return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: zone }).format(date);
+  } catch (_) {
+    return date.toLocaleTimeString();
+  }
+}
+
+// The only place that turns a timestamp into text for display.
+function formatDate(hass, value, withTime = true) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const zone = timeZone(hass);
+  const day = formatDatePart(hass, date, zone);
+  return withTime ? `${day} ${formatTimePart(hass, date, zone)}` : day;
+}
+
+function formatTime(hass, value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return formatTimePart(hass, date, timeZone(hass));
 }
 
 function formatNumber(hass, value) {
@@ -938,6 +1010,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
                 h("span", { class: "area-name", text: area, title: area }),
               )
             : null,
+          task.due_at && task.status !== "done" ? h("span", { text: this._t("card.due", { date: formatDate(this._hass, task.due_at) }) }) : null,
           task.estimated_minutes ? h("span", { text: this._t("card.estimated", { min: task.estimated_minutes }) }) : null,
           task.trigger ? h("span", { text: this._t("card.triggerLinked", { name: cardEntityName(this._hass, task.trigger.entity_id) }) }) : null,
           h("span", { text: recurrenceText(task.recurrence, this._t, this._hass) }),

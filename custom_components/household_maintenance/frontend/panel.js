@@ -710,17 +710,65 @@ function timeZone(hass) {
   return pref === "server" && hass.config && hass.config.time_zone ? hass.config.time_zone : undefined;
 }
 
+// ---- dates: follow the Home Assistant profile (hass.locale) ---------------
+// date_format: language | system | DMY | MDY | YMD ; time_format: language |
+// system | 12 | 24. Explicit orders are numeric dd/mm/yyyy style with "/".
+
+function browserLocale() {
+  return (typeof navigator !== "undefined" && navigator && navigator.language) || undefined;
+}
+
+function localeSetting(hass, key) {
+  return (hass && hass.locale && hass.locale[key]) || "language";
+}
+
+function formatDatePart(hass, date, zone) {
+  const setting = localeSetting(hass, "date_format");
+  const numeric = { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone };
+  try {
+    const orders = { DMY: ["day", "month", "year"], MDY: ["month", "day", "year"], YMD: ["year", "month", "day"] };
+    if (orders[setting]) {
+      const parts = {};
+      for (const part of new Intl.DateTimeFormat("en-US", numeric).formatToParts(date)) parts[part.type] = part.value;
+      return orders[setting].map((type) => parts[type]).join("/");
+    }
+    return new Intl.DateTimeFormat(setting === "system" ? browserLocale() : language(hass), numeric).format(date);
+  } catch (_) {
+    return date.toLocaleDateString();
+  }
+}
+
+function formatTimePart(hass, date, zone) {
+  const setting = localeSetting(hass, "time_format");
+  try {
+    if (setting === "24") {
+      return new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }).format(date);
+    }
+    if (setting === "12") {
+      return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: zone }).format(date);
+    }
+    const locale = setting === "system" ? browserLocale() : language(hass);
+    return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: zone }).format(date);
+  } catch (_) {
+    return date.toLocaleTimeString();
+  }
+}
+
+// The only place that turns a timestamp into text for display.
 function formatDate(hass, value, withTime = true) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  const options = { dateStyle: "medium", timeZone: timeZone(hass) };
-  if (withTime) options.timeStyle = "short";
-  try {
-    return new Intl.DateTimeFormat(language(hass), options).format(date);
-  } catch (_) {
-    return date.toLocaleString();
-  }
+  const zone = timeZone(hass);
+  const day = formatDatePart(hass, date, zone);
+  return withTime ? `${day} ${formatTimePart(hass, date, zone)}` : day;
+}
+
+function formatTime(hass, value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return formatTimePart(hass, date, timeZone(hass));
 }
 
 function formatNumber(hass, value) {
@@ -874,17 +922,6 @@ function recurrenceText(recurrence, t, hass) {
   if (recurrence.type === "once") return t("recurrence.once");
   if (recurrence.type === "triggered") return t("recurrence.triggered");
   return recurrence.type;
-}
-
-function formatTime(hass, value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  try {
-    return new Intl.DateTimeFormat(language(hass), { timeStyle: "short", timeZone: timeZone(hass) }).format(date);
-  } catch (_) {
-    return date.toLocaleTimeString();
-  }
 }
 
 function entityName(hass, entityId) {
@@ -1098,7 +1135,6 @@ const STYLE = `
   li.member-row { padding: 10px 12px; border-radius: 10px; background: var(--card-background-color, #fff); border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
   .member-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .member-row .name { flex: 1; font-weight: 500; }
-  .member-swatch { width: 16px; height: 16px; border-radius: 50%; background: var(--member-color, transparent); border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
   .member-archived { opacity: 0.6; }
   .member-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
   .member-tile {
@@ -1355,9 +1391,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const archived = this._members.filter((member) => member.archived);
 
     const row = (member) => {
-      const swatch = h("span", { class: "member-swatch" });
-      if (member.color) swatch.setAttribute("style", `--member-color:${member.color}`);
-      const icon = member.icon ? h("ha-icon", { icon: member.icon }) : null;
       const archivedBadge = member.archived ? h("span", { class: "badge category", text: this._t("members.archived") }) : null;
       const actions = h("span", { class: "admin-actions" });
       if (!member.archived) {
@@ -1388,15 +1421,16 @@ class HouseholdMaintenancePanel extends HTMLElement {
       return h(
         "li",
         { class: `member-row${member.archived ? " member-archived" : ""}` },
-        swatch,
-        icon,
+        memberAvatarNode(member, this._hass),
         h("span", { class: "name", text: member.name }),
         archivedBadge,
         actions,
       );
     };
 
-    this._membersList.replaceChildren(
+    // replaceChildren() writes the text "null" for a null argument (unlike h()),
+    // so only real nodes are passed.
+    const sections = [
       h(
         "div",
         { class: "catalog-toolbar" },
@@ -1406,9 +1440,9 @@ class HouseholdMaintenancePanel extends HTMLElement {
       active.length
         ? h("ul", { class: "members-list" }, active.map(row))
         : h("p", { class: "hint", text: this._t("members.empty") }),
-      archived.length ? h("h3", { text: this._t("members.archived") }) : null,
-      archived.length ? h("ul", { class: "members-list" }, archived.map(row)) : null,
-    );
+    ];
+    if (archived.length) sections.push(h("h3", { text: this._t("members.archived") }), h("ul", { class: "members-list" }, archived.map(row)));
+    this._membersList.replaceChildren(...sections);
   }
 
   _openMemberForm(member) {
@@ -2937,6 +2971,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const freqHint = template.frequency
       ? h("span", { class: "hint", text: this._t("activate.frequencyHint", { min: template.frequency.min_days, max: template.frequency.max_days }) })
       : null;
+    const trigger = type === "triggered" ? this._triggerControls(null, template.trigger_hint, "hm-a-trigger") : null;
     const weekdays = type === "weekly" ? this._weekdayCheckboxes([], this._t("form.weekdays")) : null;
     const everyWeeks = h("input", { name: "every_weeks", type: "number", inputMode: "numeric", min: "1", max: "4", step: "1", value: String(defaults.recurrence.every_weeks || 1) });
     const weeksField = field(this._t("form.everyWeeks"), everyWeeks);

@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.5.4] - 2026-12-03
+
+### Fixes
+- **Dates follow the Home Assistant profile.** Every date shown by the panel and the card now uses the profile's date format (`dd/mm/yyyy`, `mm/dd/yyyy`, `yyyy/mm/dd`, or the language's numeric format) and time format (12 h or 24 h), in the Home Assistant time zone. The card now shows the due date of each task.
+- **Activating a template from the Catalog works again.** The activation dialog threw an undeclared-variable error (`trigger`) as soon as it was opened, so nothing could be activated one at a time.
+- **Members tab.** The literal text "nullnull" no longer appears when there are no archived members, and each active member now shows their avatar (person picture, otherwise icon, otherwise initial).
+
 ## [1.5.3] - 2026-12-03
 
 ### Features
