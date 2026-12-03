@@ -38,6 +38,7 @@ export class FakeNode {
     this.hidden = false;
     this.id = "";
     this.required = false;
+    this.name = "";
     this.readOnly = false;
     this.type = "";
     this.tabIndex = 0;
@@ -65,9 +66,9 @@ export class FakeNode {
     delete this.attributes[name];
   }
   append(...nodes) {
-    for (let node of nodes.flat(Infinity)) {
-      if (node === null || node === undefined || node === false) continue;
-      if (typeof node !== "object") {
+    for (let node of nodes) {
+      // Like the real DOM: append(null) renders the text "null", never nothing.
+      if (typeof node !== "object" || node === null || Array.isArray(node)) {
         const text = new FakeNode("#text");
         text._text = String(node);
         node = text;

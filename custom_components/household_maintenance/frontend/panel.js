@@ -1098,7 +1098,6 @@ const STYLE = `
   li.member-row { padding: 10px 12px; border-radius: 10px; background: var(--card-background-color, #fff); border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
   .member-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .member-row .name { flex: 1; font-weight: 500; }
-  .member-swatch { width: 16px; height: 16px; border-radius: 50%; background: var(--member-color, transparent); border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
   .member-archived { opacity: 0.6; }
   .member-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
   .member-tile {
@@ -1355,9 +1354,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const archived = this._members.filter((member) => member.archived);
 
     const row = (member) => {
-      const swatch = h("span", { class: "member-swatch" });
-      if (member.color) swatch.setAttribute("style", `--member-color:${member.color}`);
-      const icon = member.icon ? h("ha-icon", { icon: member.icon }) : null;
       const archivedBadge = member.archived ? h("span", { class: "badge category", text: this._t("members.archived") }) : null;
       const actions = h("span", { class: "admin-actions" });
       if (!member.archived) {
@@ -1388,15 +1384,16 @@ class HouseholdMaintenancePanel extends HTMLElement {
       return h(
         "li",
         { class: `member-row${member.archived ? " member-archived" : ""}` },
-        swatch,
-        icon,
+        memberAvatarNode(member, this._hass),
         h("span", { class: "name", text: member.name }),
         archivedBadge,
         actions,
       );
     };
 
-    this._membersList.replaceChildren(
+    // replaceChildren() writes the text "null" for a null argument (unlike h()),
+    // so only real nodes are passed.
+    const sections = [
       h(
         "div",
         { class: "catalog-toolbar" },
@@ -1406,9 +1403,9 @@ class HouseholdMaintenancePanel extends HTMLElement {
       active.length
         ? h("ul", { class: "members-list" }, active.map(row))
         : h("p", { class: "hint", text: this._t("members.empty") }),
-      archived.length ? h("h3", { text: this._t("members.archived") }) : null,
-      archived.length ? h("ul", { class: "members-list" }, archived.map(row)) : null,
-    );
+    ];
+    if (archived.length) sections.push(h("h3", { text: this._t("members.archived") }), h("ul", { class: "members-list" }, archived.map(row)));
+    this._membersList.replaceChildren(...sections);
   }
 
   _openMemberForm(member) {
