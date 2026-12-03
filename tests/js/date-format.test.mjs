@@ -75,15 +75,18 @@ test("panel list and detail render dates in the profile format", async () => {
   assert.doesNotMatch(text, /déc\./);
 });
 
-test("card shows the due date in the profile format", async () => {
-  const { registry } = loadFrontend(CARD);
+test("card due pill title holds the absolute due date in the profile format", async () => {
+  const { registry, sandbox } = loadFrontend(CARD);
   const card = new (registry.get("household-maintenance-card"))();
   card.setConfig({ type: "custom:household-maintenance-card" });
-  const task = { id: "t1", title: "Filtre", status: "due", due_at: NOON, recurrence: { type: "interval", days: 7 } };
+  const due = new Date(Date.now() - 3 * 86400000).toISOString();
+  const task = { id: "t1", title: "Filtre", status: "overdue", due_at: due, recurrence: { type: "interval", days: 7 } };
   const h = hass({ date_format: "MDY", time_format: "12", language: "en" });
   h.callWS = async (m) => (m.type === "household_maintenance/list" ? { tasks: [task] } : {});
   card.hass = h;
   await card._refresh();
   card._render();
-  assert.match(allText(card.shadowRoot), /12\/03\/2026 2:05 PM/);
+  const expected = sandbox.formatDate(h, due);
+  assert.match(expected, /^\d\d\/\d\d\/\d{4} \d{1,2}:\d\d [AP]M$/);
+  assert.ok(allText(card.shadowRoot).includes(`Due: ${expected}`));
 });

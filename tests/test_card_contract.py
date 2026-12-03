@@ -153,6 +153,10 @@ class CardContractTest(unittest.TestCase):
                 "title": "Maintenance",
                 "statuses": ["overdue", "due_today", "due", "upcoming"],
                 "areas": [],
+                "show": {
+                    "status": True, "due": True, "area": True, "duration": True,
+                    "recurrence": False, "trigger": False, "postpone": True,
+                },
             },
         )
 
