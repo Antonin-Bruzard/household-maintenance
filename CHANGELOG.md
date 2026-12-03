@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.5.2] - 2026-12-03
+
+### Features
+- **Member selection as tiles.** The **Fait** and **Reporter** popups now show the household members as a row of tiles instead of a drop-down: the avatar when the linked `person.*` entity has a picture, otherwise the icon, otherwise the first initial, with the first name underneath. Tiles are keyboard-friendly (arrow keys, Space/Enter) and wrap on narrow screens.
+
 ## [1.5.1] - 2026-12-03
 
 ### Fixes
