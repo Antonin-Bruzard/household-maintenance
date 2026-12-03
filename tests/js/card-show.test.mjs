@@ -71,18 +71,33 @@ test("each show option hides or reveals its element", async () => {
 });
 
 test("relative due date", () => {
-  const rel = (days, status = "due", language = "en") => sandbox.relativeDue(hass(language), at(days), status, NOW);
+  const rel = (days, status = "due", language = "en", extra = {}) =>
+    sandbox.relativeDue(hass(language), { status, due_at: at(days), ...extra }, NOW);
   assert.equal(rel(-3, "overdue"), "3 d late");
   assert.equal(rel(-3, "overdue", "fr"), "en retard de 3 j");
-  assert.equal(rel(-1, "overdue"), "since yesterday");
-  assert.equal(rel(-1, "overdue", "fr"), "depuis hier");
+  assert.equal(rel(-1, "overdue"), "late since yesterday");
+  assert.equal(rel(-1, "overdue", "fr"), "en retard depuis hier");
   assert.equal(rel(0, "due_today"), "", "no duplicate of the status pill");
   assert.match(rel(2, "upcoming"), /in 2 days?/);
   assert.match(rel(2, "upcoming", "fr"), /dans 2\s+j/);
   assert.equal(rel(14, "upcoming").includes("/"), false);
   assert.equal(rel(15, "upcoming"), sandbox.formatDate(hass(), at(15), false), "beyond 14 days: short date in the HA format");
   assert.equal(rel(5, "done"), "");
-  assert.equal(sandbox.relativeDue(hass(), null, "due", NOW), "");
+  assert.equal(sandbox.relativeDue(hass(), { status: "due", due_at: null }, NOW), "");
+});
+
+test("a task still in its ideal range never says late; overdue counts from late_at", () => {
+  const rel = (task, language = "en") => sandbox.relativeDue(hass(language), task, NOW);
+  assert.equal(rel({ status: "due", due_at: at(-4), late_at: at(3) }), "due 4 d ago");
+  assert.equal(rel({ status: "due", due_at: at(-4), late_at: at(3) }, "fr"), "prévue il y a 4 j");
+  assert.equal(rel({ status: "due", due_at: at(-1) }), "due yesterday");
+  assert.equal(rel({ status: "due", due_at: at(-1) }, "fr"), "prévue hier");
+  for (const language of ["en", "fr"]) {
+    assert.doesNotMatch(rel({ status: "due", due_at: at(-9) }, language), /late|retard/i);
+  }
+  assert.equal(rel({ status: "overdue", due_at: at(-10), late_at: at(-2) }), "2 d late");
+  assert.equal(rel({ status: "overdue", due_at: at(-10), late_at: at(-1) }), "late since yesterday");
+  assert.equal(rel({ status: "overdue", due_at: at(-5) }), "5 d late", "falls back to due_at without late_at");
 });
 
 test("the due pill carries the absolute date as title", async () => {

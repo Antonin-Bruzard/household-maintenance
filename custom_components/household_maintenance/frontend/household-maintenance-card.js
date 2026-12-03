@@ -61,7 +61,9 @@ const I18N = {
     "card.due": "Échéance {date}",
     "card.dueTitle": "Échéance : {date}",
     "card.overdueBy": "en retard de {days} j",
-    "card.overdueSince": "depuis hier",
+    "card.overdueSince": "en retard depuis hier",
+    "card.dueAgo": "prévue il y a {days} j",
+    "card.dueYesterday": "prévue hier",
     "card.triggerLinked": "Relié à {name}",
     "card.done": "Fait",
     "card.doneAria": "Marquer « {title} » comme faite",
@@ -149,7 +151,9 @@ const I18N = {
     "card.dueTitle": "Due: {date}",
     "card.triggerLinked": "Linked to {name}",
     "card.overdueBy": "{days} d late",
-    "card.overdueSince": "since yesterday",
+    "card.overdueSince": "late since yesterday",
+    "card.dueAgo": "due {days} d ago",
+    "card.dueYesterday": "due yesterday",
     "card.done": "Done",
     "card.doneAria": "Mark “{title}” as done",
     "card.minutesPlaceholder": "min",
@@ -292,8 +296,12 @@ function dayNumber(date, zone) {
 }
 
 // Short relative due text: "" when nothing useful to add (today, done, unknown).
-function relativeDue(hass, value, status, now = new Date()) {
-  if (!value || status === "done") return "";
+// "Late" wording is reserved for the overdue status and counts from the end of
+// the ideal range (late_at); a task still "due" gets a neutral past phrase.
+function relativeDue(hass, task, now = new Date()) {
+  const status = task && task.status;
+  if (!task || !task.due_at || status === "done") return "";
+  const value = status === "overdue" && task.late_at ? task.late_at : task.due_at;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   let diff;
@@ -304,7 +312,11 @@ function relativeDue(hass, value, status, now = new Date()) {
     return formatDate(hass, value, false);
   }
   if (diff === 0) return "";
-  if (diff < 0) return diff === -1 ? tr(hass, "card.overdueSince") : tr(hass, "card.overdueBy", { days: -diff });
+  if (diff < 0) {
+    const late = status === "overdue";
+    if (diff === -1) return tr(hass, late ? "card.overdueSince" : "card.dueYesterday");
+    return tr(hass, late ? "card.overdueBy" : "card.dueAgo", { days: -diff });
+  }
   if (diff > RELATIVE_MAX_DAYS) return formatDate(hass, value, false);
   try {
     return new Intl.RelativeTimeFormat(formatLocale(hass), { numeric: diff === 1 ? "auto" : "always", style: "short" }).format(diff, "day");
@@ -1060,7 +1072,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
           onclick: () => this._openPostponeDialog(task),
         })
       : null;
-    const due = show.due ? relativeDue(this._hass, task.due_at, task.status) : "";
+    const due = show.due ? relativeDue(this._hass, task) : "";
     const recurrence = show.recurrence ? recurrenceText(task.recurrence, this._t, this._hass) : "";
     return h(
       "li",

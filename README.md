@@ -87,7 +87,7 @@ show:
 ```yaml
 show:
   status: true       # status pill
-  due: true          # relative due date: "3 d late", "since yesterday", "in 2 days"; beyond 14 days, a short date in the Home Assistant format; the full date is the tooltip. Nothing is added for a task due today (the status pill already says it)
+  due: true          # relative due date: "3 d late" (overdue tasks only, counted from the end of the ideal range), "due 2 d ago" (task still to do), "in 2 days"; beyond 14 days, a short date in the Home Assistant format; the full date is the tooltip. Nothing is added for a task due today (the status pill already says it)
   area: true         # area pill
   duration: true     # estimated duration ("≈ 15 min")
   recurrence: false  # recurrence text
