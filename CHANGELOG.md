@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.5.3] - 2026-12-03
+
+### Features
+- **Area pill on every task.** The panel and the card now show the task's area (room) as a pill next to the status pill, using the area's Home Assistant icon (falling back to `mdi:home-outline`), with the name truncated past ~16 characters. A task without an area shows a muted "No area" pill in the panel and no area pill in the card.
+
 ## [1.5.2] - 2026-12-03
 
 ### Features
