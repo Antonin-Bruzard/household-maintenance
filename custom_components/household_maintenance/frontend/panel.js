@@ -710,17 +710,65 @@ function timeZone(hass) {
   return pref === "server" && hass.config && hass.config.time_zone ? hass.config.time_zone : undefined;
 }
 
+// ---- dates: follow the Home Assistant profile (hass.locale) ---------------
+// date_format: language | system | DMY | MDY | YMD ; time_format: language |
+// system | 12 | 24. Explicit orders are numeric dd/mm/yyyy style with "/".
+
+function browserLocale() {
+  return (typeof navigator !== "undefined" && navigator && navigator.language) || undefined;
+}
+
+function localeSetting(hass, key) {
+  return (hass && hass.locale && hass.locale[key]) || "language";
+}
+
+function formatDatePart(hass, date, zone) {
+  const setting = localeSetting(hass, "date_format");
+  const numeric = { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone };
+  try {
+    const orders = { DMY: ["day", "month", "year"], MDY: ["month", "day", "year"], YMD: ["year", "month", "day"] };
+    if (orders[setting]) {
+      const parts = {};
+      for (const part of new Intl.DateTimeFormat("en-US", numeric).formatToParts(date)) parts[part.type] = part.value;
+      return orders[setting].map((type) => parts[type]).join("/");
+    }
+    return new Intl.DateTimeFormat(setting === "system" ? browserLocale() : language(hass), numeric).format(date);
+  } catch (_) {
+    return date.toLocaleDateString();
+  }
+}
+
+function formatTimePart(hass, date, zone) {
+  const setting = localeSetting(hass, "time_format");
+  try {
+    if (setting === "24") {
+      return new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }).format(date);
+    }
+    if (setting === "12") {
+      return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: zone }).format(date);
+    }
+    const locale = setting === "system" ? browserLocale() : language(hass);
+    return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: zone }).format(date);
+  } catch (_) {
+    return date.toLocaleTimeString();
+  }
+}
+
+// The only place that turns a timestamp into text for display.
 function formatDate(hass, value, withTime = true) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  const options = { dateStyle: "medium", timeZone: timeZone(hass) };
-  if (withTime) options.timeStyle = "short";
-  try {
-    return new Intl.DateTimeFormat(language(hass), options).format(date);
-  } catch (_) {
-    return date.toLocaleString();
-  }
+  const zone = timeZone(hass);
+  const day = formatDatePart(hass, date, zone);
+  return withTime ? `${day} ${formatTimePart(hass, date, zone)}` : day;
+}
+
+function formatTime(hass, value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return formatTimePart(hass, date, timeZone(hass));
 }
 
 function formatNumber(hass, value) {
@@ -874,17 +922,6 @@ function recurrenceText(recurrence, t, hass) {
   if (recurrence.type === "once") return t("recurrence.once");
   if (recurrence.type === "triggered") return t("recurrence.triggered");
   return recurrence.type;
-}
-
-function formatTime(hass, value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  try {
-    return new Intl.DateTimeFormat(language(hass), { timeStyle: "short", timeZone: timeZone(hass) }).format(date);
-  } catch (_) {
-    return date.toLocaleTimeString();
-  }
 }
 
 function entityName(hass, entityId) {
