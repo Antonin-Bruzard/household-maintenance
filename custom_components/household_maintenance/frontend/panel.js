@@ -998,6 +998,11 @@ const STYLE = `
   .badge.risk { --status-color: var(--error-color, #db4437); }
   .badge.active { --status-color: var(--success-color, #43a047); }
   .badge.category { --status-color: var(--disabled-text-color, #9e9e9e); }
+  .badge.area { border-color: var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .badge.area::before { display: none; }
+  .badge.area ha-icon { --mdc-icon-size: 14px; color: var(--secondary-text-color, #616161); }
+  .badge.area .area-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge.area.no-area { color: var(--secondary-text-color, #616161); border-style: dashed; }
   .meta { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--secondary-text-color, #616161); font-size: 14px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
   .done-group { display: inline-flex; gap: 6px; align-items: center; }
@@ -1577,6 +1582,11 @@ class HouseholdMaintenancePanel extends HTMLElement {
     return area ? area.name || areaId : "";
   }
 
+  _areaIcon(areaId) {
+    const area = areaId && this._hass && this._hass.areas && this._hass.areas[areaId];
+    return area && area.icon ? area.icon : "mdi:home-outline";
+  }
+
   _userNames() {
     const names = new Map();
     const states = (this._hass && this._hass.states) || {};
@@ -1864,6 +1874,14 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const expanded = this._expanded.has(id);
     const area = this._areaName(task.area_id);
     const assignees = this._assigneeNames(task, names);
+    const hasArea = Boolean(area);
+    const areaLabel = hasArea ? area : this._t("list.noArea");
+    const areaBadge = h(
+      "span",
+      { class: hasArea ? "badge area" : "badge area no-area" },
+      hasArea ? h("ha-icon", { icon: this._areaIcon(task.area_id) }) : null,
+      h("span", { class: "area-name", text: areaLabel, title: areaLabel }),
+    );
 
     const late = task.grace_days > 0 && task.status === "due" && task.late_at
       ? this._t("detail.lateFrom", { date: formatDate(this._hass, task.late_at) })
@@ -1872,7 +1890,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const meta = h(
       "ul",
       { class: "meta" },
-      h("li", { text: area || this._t("list.noArea") }),
       h("li", { text: this._dueText(task) }),
       late ? h("li", { text: late }) : null,
       h("li", { text: recurrenceText(task.recurrence, this._t, this._hass) }),
@@ -1910,6 +1927,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
         task.display_icon ? h("ha-icon", { class: "task-icon", icon: task.display_icon }) : null,
         h("h2", { text: task.title }),
         h("span", { class: "badge", "data-status": task.status, text: this._t(`status.${task.status}`) || task.status }),
+        areaBadge,
         task.concrete_risk ? h("span", { class: "badge risk", text: this._t("list.risk") }) : null,
       ),
       meta,
