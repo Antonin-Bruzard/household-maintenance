@@ -2937,6 +2937,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const freqHint = template.frequency
       ? h("span", { class: "hint", text: this._t("activate.frequencyHint", { min: template.frequency.min_days, max: template.frequency.max_days }) })
       : null;
+    const trigger = type === "triggered" ? this._triggerControls(null, template.trigger_hint, "hm-a-trigger") : null;
     const weekdays = type === "weekly" ? this._weekdayCheckboxes([], this._t("form.weekdays")) : null;
     const everyWeeks = h("input", { name: "every_weeks", type: "number", inputMode: "numeric", min: "1", max: "4", step: "1", value: String(defaults.recurrence.every_weeks || 1) });
     const weeksField = field(this._t("form.everyWeeks"), everyWeeks);
