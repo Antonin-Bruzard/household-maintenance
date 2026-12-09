@@ -39,6 +39,7 @@ from .const import (
     SERVICE_COMPLETE,
     SERVICE_TRIGGER,
 )
+from .notifications import NotificationManager, mobile_app_device_ids
 from .store import MaintenanceStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ def _send_exception(connection: websocket_api.ActiveConnection, msg: dict, exc: 
 
 
 async def _known_references(hass: HomeAssistant) -> dict[str, set[str]]:
-    """Ids that ``area_id``, ``assignees`` and an entity trigger may reference.
+    """Ids that ``area_id``, ``assignees``, a trigger and ``notify`` may reference.
 
     These are exactly the keyword arguments accepted by ``async_create``,
     ``async_update`` and ``async_activate``. Person entity ids are not part of
@@ -156,6 +157,7 @@ async def _known_references(hass: HomeAssistant) -> dict[str, set[str]]:
         "area_ids": areas,
         "user_ids": users,
         "entity_ids": set(hass.states.async_entity_ids()),
+        "device_ids": mobile_app_device_ids(hass),
     }
 
 
@@ -282,10 +284,17 @@ async def _async_process_trigger(hass: HomeAssistant, task_id: str) -> None:
         return
     trigger = task["trigger"]
     value = _trigger_value(trigger, hass.states.get(trigger["entity_id"]))
-    state, fired = model.advance_trigger(
-        trigger, task.get("trigger_state"), value, now=dt_util.now()
-    )
+    now = dt_util.now()
+    timed_out = model.cycle_timed_out(trigger, task.get("trigger_state"), now)
+    state, fired = model.advance_trigger(trigger, task.get("trigger_state"), value, now=now)
     await store.async_save_trigger_state(task_id, state)
+    if fired and timed_out:
+        # The task id only: no title, entity or measured value.
+        _LOGGER.info(
+            "Cycle of task %s reached %s minutes; the task is triggered",
+            task_id,
+            trigger["max_minutes"],
+        )
     if fired:
         try:
             await _async_apply(hass, "trigger", {"task_id": task_id}, None)
@@ -375,8 +384,29 @@ async def _async_apply(
     Shared by the WebSocket commands and the Home Assistant actions; callers
     check permissions first. Raises ``KeyError`` for an unknown task or member
     and ``ValueError`` for an invalid value or operation.
+
+    Operations run one at a time from the notification snapshot to the
+    notification claim: a completion can no longer slip between a trigger and
+    its planning. Only the claim is under the lock; the notify service calls
+    run in the background.
     """
+    async with _store(hass).operation_lock:
+        return await _async_apply_locked(
+            hass, operation, data, user_id, require_member_id=require_member_id
+        )
+
+
+async def _async_apply_locked(
+    hass: HomeAssistant,
+    operation: str,
+    data: dict,
+    user_id: str | None,
+    *,
+    require_member_id: bool = False,
+) -> dict[str, Any]:
     store = _store(hass)
+    notifications: NotificationManager | None = hass.data[DOMAIN].get("notifications")
+    before = store.notification_snapshot()
     result: dict[str, Any]
     if operation == "create":
         payload = {key: value for key, value in data.items() if key not in ("id", "type")}
@@ -386,6 +416,8 @@ async def _async_apply(
             data["items"], language=_language(hass, data), **await _known_references(hass)
         )
         await _async_sync_trigger_listeners(hass)
+        if notifications is not None:
+            await notifications.async_sync(before)
         hass.bus.async_fire(EVENT_UPDATED, {"action": operation, "task_ids": [task["id"] for task in tasks]})
         return {"tasks": tasks}
     elif operation == "update":
@@ -421,6 +453,8 @@ async def _async_apply(
         await store.async_delete(data["task_id"])
         result = {"task_id": data["task_id"]}
     await _async_sync_trigger_listeners(hass)
+    if notifications is not None:
+        await notifications.async_sync(before)
     hass.bus.async_fire(EVENT_UPDATED, {"action": operation, "task_id": result.get("id", data.get("task_id"))})
     return result
 
@@ -693,6 +727,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_options_update_listener))
     _async_register_services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    notifications = NotificationManager(hass, entry, _store(hass))
+    hass.data[DOMAIN]["notifications"] = notifications
     await _async_sync_trigger_listeners(hass)
     return True
 
@@ -702,6 +738,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     _async_remove_trigger_listeners(hass)
+    if notifications := hass.data.get(DOMAIN, {}).get("notifications"):
+        notifications.async_shutdown()
     for service in (SERVICE_TRIGGER, SERVICE_COMPLETE):
         hass.services.async_remove(DOMAIN, service)
     frontend.async_remove_panel(hass, PANEL_PATH, warn_if_unknown=False)

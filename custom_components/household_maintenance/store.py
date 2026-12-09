@@ -41,6 +41,8 @@ class _MaintenanceStorage(Store[dict[str, Any]]):
             data = model.migrate_v4_to_v5(data)
         if old_major_version < 6:
             data = model.migrate_v5_to_v6(data, self._catalog.index())
+        if old_major_version < 7:
+            data = model.migrate_v6_to_v7(data)
         return data
 
 
@@ -56,6 +58,9 @@ class MaintenanceStore:
         self._hass = hass
         self._data: dict[str, Any] = {"tasks": [], "members": [], "last_member_id": None}
         self._lock = asyncio.Lock()
+        # Held by ``_async_apply`` from the notification snapshot to the claim,
+        # so two concurrent operations never hide a transition from each other.
+        self.operation_lock = asyncio.Lock()
         self.catalog = catalog
         # In-memory undo snapshots (U4): not persisted, purged on use and lazily.
         self._undo = model.UndoRegistry()
@@ -148,6 +153,7 @@ class MaintenanceStore:
         area_ids: Collection[str] | None = None,
         user_ids: Collection[str] | None = None,
         entity_ids: Collection[str] | None = None,
+        device_ids: Collection[str] | None = None,
     ) -> dict:
         now = dt_util.now()
         task = model.build_task(
@@ -157,6 +163,7 @@ class MaintenanceStore:
             area_ids=area_ids,
             user_ids=user_ids,
             entity_ids=entity_ids,
+            device_ids=device_ids,
         )
         async with self._lock:
             self._data["tasks"].append(task)
@@ -171,6 +178,7 @@ class MaintenanceStore:
         area_ids: Collection[str] | None = None,
         user_ids: Collection[str] | None = None,
         entity_ids: Collection[str] | None = None,
+        device_ids: Collection[str] | None = None,
     ) -> list[dict]:
         """Create one task per activation item, all or nothing.
 
@@ -194,6 +202,7 @@ class MaintenanceStore:
                         area_ids=area_ids,
                         user_ids=user_ids,
                         entity_ids=entity_ids,
+                        device_ids=device_ids,
                     )
                 )
             except ValueError as exc:
@@ -211,11 +220,18 @@ class MaintenanceStore:
         area_ids: Collection[str] | None = None,
         user_ids: Collection[str] | None = None,
         entity_ids: Collection[str] | None = None,
+        device_ids: Collection[str] | None = None,
     ) -> dict:
         return await self._async_replace(
             task_id,
             lambda task, now: model.apply_changes(
-                task, changes, now=now, area_ids=area_ids, user_ids=user_ids, entity_ids=entity_ids
+                task,
+                changes,
+                now=now,
+                area_ids=area_ids,
+                user_ids=user_ids,
+                entity_ids=entity_ids,
+                device_ids=device_ids,
             ),
         )
 
@@ -371,6 +387,42 @@ class MaintenanceStore:
             task["trigger_state"] = state
             await self._async_save()
             return True
+
+    def notification_snapshot(self) -> dict[str, dict[str, Any]]:
+        """The fields ``model.plan_notifications`` compares, per task id.
+
+        Shallow on purpose: mutations replace these values, never edit them.
+        """
+        keys = ("id", "recurrence", "due_at", "done_at", "notify", "notify_state")
+        return {task["id"]: {key: task.get(key) for key in keys} for task in self._data["tasks"]}
+
+    async def async_apply_notifications(
+        self, before: dict[str, dict[str, Any]], recipients
+    ) -> tuple[list[tuple[dict[str, Any], list[str]]], list[tuple[str, list[str]]]]:
+        """Claim the notifications to send and to clear, and persist the claim.
+
+        ``recipients(task, now)`` returns the device ids to notify; it runs
+        under the lock so a completion always knows which phones to clear.
+        Returns ``(sends, clears)``: presented tasks with their devices, and
+        task ids with their devices.
+        """
+        async with self._lock:
+            now = dt_util.now()
+            states, send, clear = model.plan_notifications(before, self._data["tasks"], now)
+            sends = []
+            for task in self._data["tasks"]:
+                state = states.get(task["id"])
+                if state is None:
+                    continue
+                if task["id"] in send:
+                    devices = recipients(task, now)
+                    state = {**state, "sent_to": devices}
+                    if devices:
+                        sends.append((self._present(task, now), devices))
+                task["notify_state"] = state
+            if states:
+                await self._async_save()
+            return sends, clear
 
     async def async_delete(self, task_id: str) -> None:
         async with self._lock:

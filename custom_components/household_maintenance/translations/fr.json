@@ -13,16 +13,27 @@
   "options": {
     "step": {
       "init": {
-        "title": "Entrée du menu latéral",
-        "description": "Modifiez le nom et l'icône de l'entrée Maintenance dans le menu latéral de Home Assistant. Le changement s'applique immédiatement et persiste après un redémarrage.",
+        "title": "Menu latéral et notifications",
+        "description": "Nom et icône de l'entrée Maintenance du menu latéral, et réglages par défaut des notifications de tâches. Les changements s'appliquent immédiatement. Les notifications s'activent tâche par tâche dans le panneau.",
         "data": {
           "sidebar_title": "Nom",
-          "sidebar_icon": "Icône"
+          "sidebar_icon": "Icône",
+          "notify_devices": "Téléphones à notifier",
+          "notify_window_enabled": "Notifier seulement dans une plage horaire",
+          "notify_window_start": "Début de la plage",
+          "notify_window_end": "Fin de la plage",
+          "notify_home_only": "Seulement les téléphones à la maison",
+          "notify_channel": "Channel de notification Android"
+        },
+        "data_description": {
+          "notify_window_enabled": "Une notification prévue hors de la plage est supprimée, jamais reportée.",
+          "notify_window_end": "Une fin avant le début fait passer la plage par minuit."
         }
       }
     },
     "error": {
-      "invalid_title": "Le nom doit faire de 1 à 40 caractères après suppression des espaces au début et à la fin."
+      "invalid_title": "Le nom doit faire de 1 à 40 caractères après suppression des espaces au début et à la fin.",
+      "invalid_notify": "Valeur invalide."
     }
   },
   "entity": {

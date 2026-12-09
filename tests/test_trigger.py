@@ -172,7 +172,7 @@ class ValidationTest(unittest.TestCase):
         task = self._task(trigger=state_trigger())
         self.assertEqual(task["trigger"], state_trigger())
         task = self._task(trigger=cycle_trigger())
-        self.assertEqual(task["trigger"], cycle_trigger())
+        self.assertEqual(task["trigger"], {**cycle_trigger(), "end_count": 1, "max_minutes": 0})
 
     def test_rejects_invalid_triggers(self) -> None:
         invalid = [

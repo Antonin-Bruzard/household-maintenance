@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "household_maintenance"
 
 # Keyword arguments accepted by the task store methods (unpacked from _known_references).
-_TASK_REFERENCE_KEYS = {"area_ids", "user_ids", "entity_ids"}
+_TASK_REFERENCE_KEYS = {"area_ids", "user_ids", "entity_ids", "device_ids"}
 
 
 def _method_kwonly_args(filename: str, class_name: str, method_name: str) -> set[str]:

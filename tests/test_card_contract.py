@@ -237,7 +237,10 @@ def _stub_home_assistant() -> dict[str, types.ModuleType]:
         "homeassistant.helpers",
         "homeassistant.helpers.area_registry",
         "homeassistant.helpers.config_validation",
+        "homeassistant.helpers.device_registry",
+        "homeassistant.helpers.entity_registry",
         "homeassistant.helpers.event",
+        "homeassistant.helpers.start",
         "homeassistant.helpers.storage",
         "homeassistant.loader",
         "homeassistant.util",
@@ -257,6 +260,8 @@ def _stub_home_assistant() -> dict[str, types.ModuleType]:
     helpers.area_registry = modules["homeassistant.helpers.area_registry"]
     helpers.config_validation = modules["homeassistant.helpers.config_validation"]
     helpers.event = modules["homeassistant.helpers.event"]
+    helpers.device_registry = modules["homeassistant.helpers.device_registry"]
+    helpers.entity_registry = modules["homeassistant.helpers.entity_registry"]
     modules["homeassistant.loader"].async_get_integration = mock.AsyncMock(
         return_value=mock.MagicMock(version="9.9.9")
     )

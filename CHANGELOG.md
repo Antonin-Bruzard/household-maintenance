@@ -5,7 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.7.0] - 2026-12-09
+
+### Features
+- **Mobile notifications.** The integration can notify companion app phones when a `triggered` task is triggered (dated tasks never notify), and clears the notification when it is completed. Off by default for every task. Defaults (devices, time window 09:00–23:00, presence filter, Android channel) are in the integration options, overrides in the task form. Outside the window a notification is dropped, never deferred.
+- **`cycle_end` with several passes.** `end_count` (1–10) fires on the N-th pass below the end threshold; `max_minutes` (0–1440, 0 = off) triggers the task when a cycle runs that long without a detected end. The panel keeps the result of the last cycle (`Finished – 2/2 passes`) until the next one starts.
+- After a `max_minutes` timeout, a machine that stays above the start threshold does not trigger the same cycle again: a new cycle needs the power to drop below the end threshold first.
+- Storage version 7, migrated automatically; existing triggers and tasks behave as before.
 
 ### Other
 - Releases are now always marked as the latest GitHub release.
