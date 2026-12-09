@@ -68,3 +68,20 @@ test("a running cycle shows the pass counter", () => {
   const hass = { locale: { language: "fr" }, config: { time_zone: "UTC" } };
   assert.match(context.triggerStateText(task, t, hass), /trigger\.passes 1\/2/);
 });
+
+test("a finished cycle shows its result until the next one", () => {
+  const { context } = loadPanel();
+  const t = (key, params) => (params && params.total ? `${key} ${params.count}/${params.total}` : key);
+  const hass = { locale: { language: "fr" }, config: { time_zone: "UTC" } };
+  const text = (reason, count) =>
+    context.triggerStateText(
+      {
+        trigger: { type: "cycle_end", end_count: 2 },
+        trigger_state: { phase: "idle", last_cycle: { ended_at: "2026-12-09T10:00:00+00:00", end_passes: count, reason } },
+      },
+      t,
+      hass,
+    );
+  assert.equal(text("end", 2), "trigger.done – trigger.donePasses 2/2");
+  assert.equal(text("max_minutes", 1), "trigger.doneMax – trigger.donePasses 1/2");
+});

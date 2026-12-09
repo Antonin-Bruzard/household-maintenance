@@ -132,7 +132,7 @@ Tasks are stored locally with `homeassistant.helpers.storage.Store` under the ke
 | `trigger_state` | object | Persisted trigger state: `phase` (`idle` or `started`), `since`, `last_fired_at`, `unavailable`, plus internal timekeeping fields. It is read-only for clients and survives a restart. |
 | `created_at`, `updated_at` | ISO strings | Maintained by the integration. |
 
-The API projection adds five computed fields: `status`, `last_completed_at` (the latest `completed_at` of the history, declared entries included, or null), `frequency_proposal` (an object or null, see [Frequency proposals](#frequency-proposals)), `trigger_state` (for `triggered` tasks: read-only `{phase, since, last_fired_at, unavailable, end_passes}`; the internal timekeeping fields are never sent) and `display_icon` (the task's `icon`, else the linked template's icon, else the Home Assistant area icon, else `mdi:broom`). Every history entry of the projection carries `kind`; `postponed` entries never count as a completion. No per-person lateness statistics are computed or exposed.
+The API projection adds five computed fields: `status`, `last_completed_at` (the latest `completed_at` of the history, declared entries included, or null), `frequency_proposal` (an object or null, see [Frequency proposals](#frequency-proposals)), `trigger_state` (for `triggered` tasks: read-only `{phase, since, last_fired_at, unavailable, end_passes, last_cycle}`; the internal timekeeping fields are never sent) and `display_icon` (the task's `icon`, else the linked template's icon, else the Home Assistant area icon, else `mdi:broom`). Every history entry of the projection carries `kind`; `postponed` entries never count as a completion. No per-person lateness statistics are computed or exposed.
 
 ### Declared completions
 
@@ -480,7 +480,7 @@ A `triggered` task can be linked directly to a Home Assistant entity in the task
 | `end_count` | 1–10 | 1 | The task fires on the N-th pass below `end_below_w` held for `end_for_min`. A new pass counts only after the power went back to `end_below_w` or above. |
 | `max_minutes` | 0–1440 | 0 (off) | When a cycle reaches this duration **the task is triggered anyway**, even without a detected end, and the cycle goes back to idle (logged at info level). A machine still above `start_above_w` afterwards can start a new cycle. Time spent `unavailable` does not count. |
 
-`trigger_state.end_passes` is the number of passes counted in the running cycle. Example: a dishwasher with an automatic door has a long 3–4 W drying phase before a last peak when the door opens. With `start_above_w: 30`, `start_for_min: 1`, `end_below_w: 10`, `end_for_min: 5`, `end_count: 2`, the task fires 5 minutes after the door peak instead of at the start of drying.
+`trigger_state.end_passes` is the number of passes counted in the running cycle. After a cycle, `trigger_state.last_cycle` (`{"ended_at", "end_passes", "reason": "end" | "max_minutes"}`) keeps its result until the next one starts, and the panel shows it (`Finished – 2/2 passes`). Example: a dishwasher with an automatic door has a long 3–4 W drying phase before a last peak when the door opens. With `start_above_w: 30`, `start_for_min: 1`, `end_below_w: 10`, `end_for_min: 5`, `end_count: 2`, the task fires 5 minutes after the door peak instead of at the start of drying.
 
 Task ids are UUIDs. They are returned by the `household_maintenance/list` command and appear in the `tasks` attribute of the sensor below while a task is due.
 

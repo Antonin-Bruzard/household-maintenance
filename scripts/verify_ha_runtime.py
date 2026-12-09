@@ -1461,7 +1461,12 @@ def exercise_trigger_runtime(token: str, member_token: str) -> dict[str, str]:
         set_power(admin, 50)
         time.sleep(1)
         set_power(admin, 1)
-        wait_for_task(admin, passes["id"], lambda item: item.get("status") == "due_today", "the second pass")
+        task = wait_for_task(
+            admin, passes["id"], lambda item: item.get("status") == "due_today", "the second pass"
+        )
+        last = task["trigger_state"].get("last_cycle") or {}
+        if (last.get("end_passes"), last.get("reason")) != (2, "end"):
+            fail(f"The finished cycle result is not exposed: {task['trigger_state']}")
         admin.call({"type": f"{DOMAIN}/delete", "task_id": passes["id"]})
         print("A cycle_end trigger with end_count 2 fires on the second pass only.")
 
@@ -1788,6 +1793,19 @@ def exercise_notifications(token: str, member_token: str, household_member_id: s
         channel.ws.close()
 
 
+def assert_no_deprecated_api_use() -> None:
+    """Home Assistant logs one warning per deprecated call site of an integration."""
+    logs = subprocess.run(["docker", "logs", CONTAINER], check=True, capture_output=True, text=True, errors="replace")
+    reports = [
+        line
+        for line in (logs.stdout + logs.stderr).splitlines()
+        if f"Detected that custom integration '{DOMAIN}'" in line
+    ]
+    if reports:
+        fail("Deprecated Home Assistant API in use:\n" + "\n".join(reports))
+    print("Home Assistant reported no deprecated API use by the integration.")
+
+
 def exercise_runtime(token: str) -> None:
     admin = HomeAssistantWebSocket(token)
     try:
@@ -1884,6 +1902,7 @@ def exercise_runtime(token: str) -> None:
 
     assert_v2_migration(token)
     assert_v3_migration(token)
+    assert_no_deprecated_api_use()
 
 
 def main(argv: list[str]) -> int:

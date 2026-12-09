@@ -90,6 +90,9 @@ TRIGGER_MINUTES_RANGE = (0, 240)
 TRIGGER_END_COUNT_RANGE = (1, 10)
 TRIGGER_MAX_MINUTES_RANGE = (0, 1440)
 DEFAULT_END_COUNT = 1
+# Why the last ``cycle_end`` cycle finished.
+CYCLE_ENDED = "end"
+CYCLE_TIMED_OUT = "max_minutes"
 DEFAULT_MAX_MINUTES = 0
 
 # Notifications (optional per-task ``notify`` field and config entry options).
@@ -527,6 +530,8 @@ def default_trigger_state() -> dict[str, Any]:
         "end_passes": 0,
         "armed": True,
         "max_since": None,
+        # Result of the last finished cycle, kept until the next one starts.
+        "last_cycle": None,
     }
 
 
@@ -534,6 +539,13 @@ def _reset_cycle(state: dict[str, Any]) -> None:
     state.update(
         phase=TRIGGER_PHASE_IDLE, since=None, pending_since=None, end_passes=0, armed=True, max_since=None
     )
+
+
+def _finish_cycle(state: dict[str, Any], now: datetime, reason: str) -> None:
+    """End a running cycle, keeping its result for the clients."""
+    state["last_cycle"] = {"ended_at": iso(now), "end_passes": state["end_passes"], "reason": reason}
+    state["last_fired_at"] = iso(now)
+    _reset_cycle(state)
 
 
 def public_trigger_state(state: Any) -> dict[str, Any]:
@@ -548,6 +560,7 @@ def public_trigger_state(state: Any) -> dict[str, Any]:
         "last_fired_at": state.get("last_fired_at"),
         "unavailable": bool(state.get("unavailable")),
         "end_passes": state.get("end_passes", 0),
+        "last_cycle": deepcopy(state.get("last_cycle")),
     }
 
 
@@ -643,6 +656,7 @@ def advance_trigger(
                 _reset_cycle(result)
                 result["phase"] = TRIGGER_PHASE_STARTED
                 result["since"] = result["max_since"] = iso(now)
+                result["last_cycle"] = None
         else:
             result["pending_since"] = None
         return result, False
@@ -660,12 +674,10 @@ def advance_trigger(
             result["pending_since"] = None
             if result["end_passes"] >= trigger.get("end_count", DEFAULT_END_COUNT):
                 fired = True
-                _reset_cycle(result)
-                result["last_fired_at"] = iso(now)
+                _finish_cycle(result, now, CYCLE_ENDED)
     limit = _cycle_limit(trigger, result)
     if limit is not None and now >= limit:
-        _reset_cycle(result)
-        result["last_fired_at"] = iso(now)
+        _finish_cycle(result, now, CYCLE_TIMED_OUT)
         fired = True
     return result, fired
 
@@ -2239,6 +2251,7 @@ def migrate_v6_to_v7(data: Any) -> dict[str, Any]:
             state.setdefault("end_passes", 0)
             state.setdefault("armed", True)
             state.setdefault("max_since", state.get("since"))
+            state.setdefault("last_cycle", None)
         tasks.append(migrated)
     return {
         "tasks": tasks,
@@ -2271,6 +2284,16 @@ def validate_stored_task(task: Any) -> None:
         passes = state.get("end_passes", 0)
         if not _is_int(passes) or not 0 <= passes <= TRIGGER_END_COUNT_RANGE[1]:
             raise ValueError("Stored task trigger state is invalid")
+        last_cycle = state.get("last_cycle")
+        if last_cycle is not None:
+            if not isinstance(last_cycle, dict) or set(last_cycle) != {"ended_at", "end_passes", "reason"}:
+                raise ValueError("Stored task last cycle is invalid")
+            parse_datetime(last_cycle["ended_at"], "last_cycle.ended_at")
+            if last_cycle["reason"] not in (CYCLE_ENDED, CYCLE_TIMED_OUT):
+                raise ValueError("Stored task last cycle reason is invalid")
+            count = last_cycle["end_passes"]
+            if not _is_int(count) or not 0 <= count <= TRIGGER_END_COUNT_RANGE[1]:
+                raise ValueError("Stored task last cycle passes are invalid")
     validate_notify(task.get("notify"))
     notify_state = task.get("notify_state")
     if notify_state is not None:

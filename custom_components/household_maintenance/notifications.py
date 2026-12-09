@@ -25,25 +25,32 @@ _LOGGER = logging.getLogger(__name__)
 _MOBILE_APP = "mobile_app"
 
 
+def _mobile_app_devices(hass: HomeAssistant) -> dict[str, ConfigEntry]:
+    """Device id to config entry for the Home Assistant companion apps.
+
+    Walks the ``mobile_app`` config entries: this works on every supported
+    version without the deprecated ``devices`` mapping or
+    ``DeviceEntry.config_entries``.
+    """
+    registry = dr.async_get(hass)
+    return {
+        device.id: entry
+        for entry in hass.config_entries.async_entries(_MOBILE_APP)
+        for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+
+
 def mobile_app_device_ids(hass: HomeAssistant) -> set[str]:
     """Ids of the devices registered by the Home Assistant companion apps."""
-    return {
-        device.id
-        for device in dr.async_get(hass).devices.values()
-        if any(identifier[0] == _MOBILE_APP for identifier in device.identifiers)
-    }
+    return set(_mobile_app_devices(hass))
 
 
 def _notify_service(hass: HomeAssistant, device_id: str) -> str | None:
     """``mobile_app_<name>``, named by the app registration, not by a rename in HA."""
-    device = dr.async_get(hass).async_get(device_id)
-    if device is None:
+    entry = _mobile_app_devices(hass).get(device_id)
+    if entry is None or not entry.data.get("device_name"):
         return None
-    for entry_id in device.config_entries:
-        entry = hass.config_entries.async_get_entry(entry_id)
-        if entry is not None and entry.domain == _MOBILE_APP and entry.data.get("device_name"):
-            return f"{_MOBILE_APP}_{slugify(entry.data['device_name'])}"
-    return None
+    return f"{_MOBILE_APP}_{slugify(entry.data['device_name'])}"
 
 
 def _is_home(hass: HomeAssistant, device_id: str) -> bool:

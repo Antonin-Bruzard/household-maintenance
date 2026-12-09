@@ -187,6 +187,9 @@ const I18N = {
     "trigger.maxMinutes": "Durée maximale du cycle (min)",
     "trigger.maxMinutesHint": "0 à 1440, 0 = sans limite. Durée max : au-delà, la tâche est déclenchée même sans fin de cycle détectée.",
     "trigger.passes": "Passage {count}/{total}",
+    "trigger.done": "Terminé",
+    "trigger.doneMax": "Durée max atteinte",
+    "trigger.donePasses": "{count}/{total} passages",
     "notify.title": "Notification",
     "notify.enabled": "Notifier quand la tâche est déclenchée",
     "notify.devices": "Téléphones",
@@ -531,6 +534,9 @@ const I18N = {
     "trigger.maxMinutes": "Longest cycle (min)",
     "trigger.maxMinutesHint": "0 to 1440, 0 = no limit. Longest duration: beyond it the task is triggered even if no end of cycle was detected.",
     "trigger.passes": "Pass {count}/{total}",
+    "trigger.done": "Finished",
+    "trigger.doneMax": "Longest duration reached",
+    "trigger.donePasses": "{count}/{total} passes",
     "notify.title": "Notification",
     "notify.enabled": "Notify when the task is triggered",
     "notify.devices": "Phones",
@@ -979,8 +985,13 @@ function triggerStateText(task, t, hass) {
   if (state.unavailable) text = t("trigger.unavailable");
   else if (state.phase === "started" && state.since) text = t("trigger.cycleSince", { time: formatTime(hass, state.since) });
   else text = t("trigger.waiting");
-  const parts = [text];
   const total = task.trigger.end_count || 1;
+  const last = state.last_cycle;
+  if (!state.unavailable && state.phase !== "started" && last) {
+    text = t(last.reason === "max_minutes" ? "trigger.doneMax" : "trigger.done");
+    if (total > 1) text += ` – ${t("trigger.donePasses", { count: last.end_passes, total })}`;
+  }
+  const parts = [text];
   if (!state.unavailable && state.phase === "started" && total > 1) {
     parts.push(t("trigger.passes", { count: state.end_passes || 0, total }));
   }

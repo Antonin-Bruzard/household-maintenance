@@ -118,6 +118,38 @@ class PassTest(unittest.TestCase):
         self.assertTrue(state["armed"])
 
 
+class LastCycleTest(unittest.TestCase):
+    def test_the_result_stays_visible_until_the_next_start(self) -> None:
+        config = trigger(end_count=2)
+        samples = [(0, 50), (5, 4), (20, 50), (25, 4)]
+        fired, state = replay(config, [*samples, (40, 0), (50, 12)], 60)
+        self.assertEqual(fired, [30])
+        self.assertEqual(
+            model.public_trigger_state(state)["last_cycle"],
+            {"ended_at": model.iso(at(30)), "end_passes": 2, "reason": "end"},
+        )
+        _fired, state = replay(config, [*samples, (60, 50)], 70)
+        self.assertEqual(state["phase"], "started")
+        self.assertIsNone(state["last_cycle"])
+
+    def test_a_timeout_records_its_reason_and_passes(self) -> None:
+        _fired, state = replay(trigger(end_count=2, max_minutes=30), [(0, 50), (5, 4), (20, 50)], 60)
+        self.assertEqual((state["last_cycle"]["reason"], state["last_cycle"]["end_passes"]), ("max_minutes", 1))
+
+    def test_stored_last_cycle_is_validated(self) -> None:
+        task = model.build_task(
+            {"title": "Dishwasher", "recurrence": {"type": "triggered"}, "trigger": trigger()},
+            task_id="t1", now=NOW,
+        )
+        good = {"ended_at": model.iso(NOW), "end_passes": 1, "reason": "end"}
+        task["trigger_state"]["last_cycle"] = good
+        model.validate_stored_task(task)
+        for bad in ({**good, "reason": "x"}, {**good, "end_passes": 11}, {"reason": "end"}, "end"):
+            task["trigger_state"]["last_cycle"] = bad
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                model.validate_stored_task(task)
+
+
 class MaxDurationTest(unittest.TestCase):
     def test_a_timeout_fires_exactly_once_and_returns_to_idle(self) -> None:
         config = trigger(end_count=2, max_minutes=30)
