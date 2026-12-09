@@ -38,6 +38,12 @@ It also opens the integration options flow and customises the sidebar panel
 name and icon, checks that the panel changes without a restart, refuses an
 empty title, and confirms both options survive a restart.
 
+For notifications it registers a disposable companion app that receives its
+pushes over the WebSocket channel, then checks the notification of a triggered
+task and of a date reached by the timer, that Jinja delimiters arrive as plain
+text, the ``clear_notification`` on completion, the time window and the admin
+restriction. The ``cycle_end`` pass counter is driven through the real entity.
+
 It deliberately prints no bearer token. All credentials are throwaway CI
 values.
 """
@@ -56,6 +62,7 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
+from zoneinfo import ZoneInfo
 
 import websocket  # type: ignore[import-not-found]
 
@@ -69,7 +76,7 @@ DOMAIN = "household_maintenance"
 PANEL_PATH = "household-maintenance"
 SIDEBAR_TITLE = "Tâches maison"
 SIDEBAR_ICON = "mdi:hammer"
-STORAGE_VERSION = 6
+STORAGE_VERSION = 7
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_VERSION = json.loads(
     (REPO_ROOT / "custom_components" / DOMAIN / "manifest.json").read_text(encoding="utf-8")
@@ -1428,6 +1435,35 @@ def exercise_trigger_runtime(token: str, member_token: str) -> dict[str, str]:
         set_power(admin, 1)
         wait_for_task(admin, cycle["id"], lambda task: task.get("status") == "due_today", "a cycle end trigger")
         print("A cycle_end trigger starts above the threshold and fires when the power drops below it.")
+        if (cycle["trigger"].get("end_count"), cycle["trigger"].get("max_minutes")) != (1, 0):
+            fail(f"cycle_end defaults are wrong: {cycle['trigger']}")
+
+        set_power(admin, 0)
+        passes = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI two-pass cycle",
+                "recurrence": {"type": "triggered"},
+                "trigger": {**cycle["trigger"], "end_count": 2, "max_minutes": 60},
+            }
+        )
+        set_power(admin, 50)
+        wait_for_trigger_phase(admin, passes["id"], "started", "a two-pass cycle start")
+        set_power(admin, 1)
+        task = wait_for_task(
+            admin,
+            passes["id"],
+            lambda item: (item.get("trigger_state") or {}).get("end_passes") == 1,
+            "the first pass",
+        )
+        if task.get("status") != "dormant":
+            fail(f"A two-pass cycle fired on the first pass: {task}")
+        set_power(admin, 50)
+        time.sleep(1)
+        set_power(admin, 1)
+        wait_for_task(admin, passes["id"], lambda item: item.get("status") == "due_today", "the second pass")
+        admin.call({"type": f"{DOMAIN}/delete", "task_id": passes["id"]})
+        print("A cycle_end trigger with end_count 2 fires on the second pass only.")
 
         persist = admin.call(
             {
@@ -1548,6 +1584,180 @@ def exercise_household_members(token: str, member_token: str) -> tuple[str, str]
         admin.close()
 
 
+def find_entry_id(token: str) -> str:
+    entries = request_json("/api/config/config_entries/entry", None, token)
+    entry_id = next((entry.get("entry_id") for entry in entries if entry.get("domain") == DOMAIN), None)
+    if not isinstance(entry_id, str):
+        fail(f"Could not find the {DOMAIN} config entry: {entries}")
+    return entry_id
+
+
+def set_notify_options(token: str, options: dict[str, Any]) -> None:
+    flow = request_json(
+        "/api/config/config_entries/options/flow",
+        {"handler": find_entry_id(token), "show_advanced_options": False},
+        token,
+    )
+    submitted = request_json(
+        f"/api/config/config_entries/options/flow/{flow.get('flow_id')}",
+        {"sidebar_title": SIDEBAR_TITLE, "sidebar_icon": SIDEBAR_ICON, **options},
+        token,
+    )
+    if submitted.get("type") != "create_entry":
+        fail(f"Options flow did not save the notification options: {submitted}")
+
+
+class PushChannel:
+    """A companion app listening for its notifications on the WebSocket."""
+
+    def __init__(self, token: str, webhook_id: str) -> None:
+        self.ws = HomeAssistantWebSocket(token)
+        self.subscription = self.ws._next_id
+        self.ws.call({"type": "mobile_app/push_notification_channel", "webhook_id": webhook_id})
+
+    def next(self, timeout: float = 20) -> dict[str, Any] | None:
+        deadline = time.monotonic() + timeout
+        while True:
+            for index, message in enumerate(self.ws.events):
+                if message.get("id") == self.subscription:
+                    return self.ws.events.pop(index)["event"]
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            self.ws._socket.settimeout(remaining)
+            try:
+                message = self.ws._recv()
+            except websocket.WebSocketTimeoutException:
+                continue
+            if message.get("type") == "event":
+                self.ws.events.append(message)
+
+
+def exercise_notifications(token: str, member_token: str, household_member_id: str) -> None:
+    """Notifications through a real ``notify.mobile_app_*`` service."""
+    registration = request_json(
+        "/api/mobile_app/registrations",
+        {
+            "app_data": {"push_websocket_channel": True},
+            "app_id": "ci.household",
+            "app_name": "CI app",
+            "app_version": "1.0.0",
+            "device_id": "ci-phone",
+            "device_name": "CI Phone",
+            "manufacturer": "CI",
+            "model": "CI",
+            "os_name": "Android",
+            "os_version": "14",
+            "supports_encryption": False,
+        },
+        token,
+    )
+    channel = PushChannel(token, registration["webhook_id"])
+    admin = HomeAssistantWebSocket(token)
+    member = HomeAssistantWebSocket(member_token)
+    created: list[str] = []
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            services = admin.call({"type": "get_services"}).get("notify", {})
+            if "mobile_app_ci_phone" in services:
+                break
+            if time.monotonic() > deadline:
+                fail(f"The companion app notify service did not appear: {sorted(services)}")
+            time.sleep(1)
+        devices = admin.call({"type": "config/device_registry/list"})
+        device_id = next(
+            device["id"] for device in devices if any(item[0] == "mobile_app" for item in device["identifiers"])
+        )
+        set_notify_options(token, {"notify_devices": [device_id], "notify_window_enabled": False})
+
+        hostile = "{{ 6 * 7 }} {% if true %}x{% endif %}"
+        task = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI notified task",
+                "recurrence": {"type": "triggered"},
+                "notify": {"enabled": True, "message": hostile},
+            }
+        )
+        created.append(task["id"])
+        tag = f"{DOMAIN}_{task['id']}"
+        call_service(admin, DOMAIN, "trigger", {"task_id": task["id"]})
+        push = channel.next()
+        if not push or push.get("title") != "CI notified task" or push.get("data", {}).get("tag") != tag:
+            fail(f"No notification for a triggered task: {push}")
+        if push.get("message", "").replace("\u200b", "") != hostile:
+            fail(f"The notification text was interpreted as a template: {push}")
+        if push["data"].get("channel") != "Maintenance" or push["data"].get("sticky") != "true":
+            fail(f"Notification data is wrong: {push}")
+        call_service(admin, DOMAIN, "trigger", {"task_id": task["id"]})
+        again = channel.next(timeout=3)
+        if again is not None:
+            fail(f"The same due date was notified twice: {again}")
+        admin.call({"type": f"{DOMAIN}/complete", "task_id": task["id"], "member_id": household_member_id})
+        cleared = channel.next()
+        if not cleared or cleared.get("message") != "clear_notification" or cleared.get("data", {}).get("tag") != tag:
+            fail(f"Completion did not clear the notification: {cleared}")
+        print("A due task notifies once as plain text and completion clears it.")
+
+        due_at = (datetime.now(UTC) + timedelta(seconds=8)).replace(microsecond=0).isoformat()
+        dated = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI dated notification",
+                "recurrence": {"type": "once"},
+                "due_at": due_at,
+                "notify": {"enabled": True},
+            }
+        )
+        created.append(dated["id"])
+        push = channel.next(timeout=30)
+        if not push or push.get("title") != "CI dated notification" or push.get("message") != "Task due.":
+            fail(f"The due date timer sent no notification: {push}")
+        admin.call({"type": f"{DOMAIN}/delete", "task_id": dated["id"]})
+        created.remove(dated["id"])
+        if (channel.next() or {}).get("message") != "clear_notification":
+            fail("Deleting a task did not clear its notification")
+        print("A date reached while running notifies from the timer.")
+
+        zone = ZoneInfo(admin.call({"type": "get_config"})["time_zone"])
+        local = datetime.now(zone)
+        set_notify_options(
+            token,
+            {
+                "notify_devices": [device_id],
+                "notify_window_enabled": True,
+                "notify_window_start": (local + timedelta(hours=2)).strftime("%H:%M:00"),
+                "notify_window_end": (local + timedelta(hours=3)).strftime("%H:%M:00"),
+            },
+        )
+        call_service(admin, DOMAIN, "trigger", {"task_id": task["id"]})
+        push = channel.next(timeout=3)
+        if push is not None:
+            fail(f"A notification was sent outside the time window: {push}")
+        print("Outside the time window no notification is sent.")
+
+        member.expect_error(
+            {"type": f"{DOMAIN}/update", "task_id": task["id"], "changes": {"notify": {"enabled": False}}},
+            "unauthorized",
+        )
+        admin.expect_error(
+            {
+                "type": f"{DOMAIN}/update",
+                "task_id": task["id"],
+                "changes": {"notify": {"enabled": True, "devices": ["unknown-device"]}},
+            },
+            "invalid_task",
+        )
+        print("Only an administrator sets notifications, and only on companion app devices.")
+    finally:
+        for task_id in created:
+            admin.call({"type": f"{DOMAIN}/delete", "task_id": task_id}, allow_error=True)
+        member.close()
+        admin.close()
+        channel.ws.close()
+
+
 def exercise_runtime(token: str) -> None:
     admin = HomeAssistantWebSocket(token)
     try:
@@ -1571,6 +1781,7 @@ def exercise_runtime(token: str) -> None:
     laundry_id = exercise_actions_and_sensor(token, member_token, member_id)
     trigger_ids = exercise_trigger_runtime(token, member_token)
     household_member_id, household_icon_task = exercise_household_members(token, member_token)
+    exercise_notifications(token, member_token, household_member_id)
 
     stored = read_store_file()
     stored_task = by_id(stored.get("data", {}).get("tasks", []), ids["interval"])

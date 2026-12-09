@@ -41,7 +41,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 
 ### Exposition réseau
 
-- **S11** : l'intégration n'ouvre aucun port et ne fait aucun appel réseau sortant ; le frontend ne charge rien depuis le réseau (pas de CDN, pas de `fetch` externe, pas d'`import()` distant). (Source : README introduction et « loads nothing from the network ».)
+- **S11** : l'intégration n'ouvre aucun port et ne fait aucun appel réseau sortant ; le frontend ne charge rien depuis le réseau (pas de CDN, pas de `fetch` externe, pas d'`import()` distant). (Source : README introduction et « loads nothing from the network ».) Les notifications (S32–S35) passent par un appel de service interne à Home Assistant ; l'envoi vers le téléphone relève de l'intégration `mobile_app`.
 - **S12** : les seules routes HTTP ajoutées sont les deux fichiers statiques `/household_maintenance/panel.js` et `/household_maintenance/household-maintenance-card.js` ; aucune route API HTTP propre. (Source : `__init__.py:280-283`.)
 
 ### Authentification et autorisations
@@ -69,6 +69,8 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
   - `trigger.to` (déclencheur `state`) : chaîne de 1 à 64 caractères ;
   - `trigger.start_above_w` et `trigger.end_below_w` (`cycle_end`) : nombre fini de 0 à 100 000, avec `end_below_w < start_above_w` ;
   - `trigger.start_for_min` et `trigger.end_for_min` (`cycle_end`) : entiers de 0 à 240 ;
+  - `trigger.end_count` : entier de 1 à 10 ; `trigger.max_minutes` : entier de 0 à 1440 (`cycle_end`) ;
+  - notification (`notify` et options) : titre ≤ 100 caractères, message ≤ 500, channel ≤ 64, au plus 10 appareils, identifiants `[A-Za-z0-9_-]{1,64}` d'appareils `mobile_app` existants à la validation (un appareil déjà enregistré sur la tâche reste accepté), heures `HH:MM` ;
   - `trigger_hint` du catalogue : mêmes bornes que `trigger` sans `entity_id`, et refusé hors d'un modèle `triggered`.
   - membre du foyer (`members`) : `name` de 1 à 40 caractères après `strip()`, unique sans tenir compte de la casse parmi les membres non archivés ; au plus 20 membres non archivés ; `icon` facultatif `mdi:[a-z0-9-]+` de 64 caractères au plus ; `color` facultative `#RRGGBB` ; `person_entity_id` facultatif, `person.*`, existant au moment de la validation dans `__init__.py`.
   - icône de tâche (`icon`) : même borne que l'icône de membre ; icône de catalogue : même forme, valeur identique en fr et en en.
@@ -89,6 +91,13 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 - **S22** : tout compte Home Assistant du foyer, invités compris, voit toutes les tâches, leurs descriptions et leur historique avec `user_id`. C'est voulu : ne pas filtrer la projection `list` par rôle. Ces données restent dans `.storage` de Home Assistant ; elles ne sont ni journalisées en entier, ni envoyées hors de l'instance. (Décision du 2026-12-01.)
 - **S30** : les attributs du capteur `sensor.household_maintenance_due`, enregistrés par le recorder de HA, ne contiennent ni `assignees`, ni `history`, ni `description`. (Décision du 2026-12-01.)
 - **S23** : les tests et fixtures n'utilisent que des données factices (titres génériques, UUID générés). (Source : `tests/fixtures/`.)
+
+### Notifications
+
+- **S32** : un titre ou un message de notification n'est jamais interprété comme template Jinja. Les services `notify` historiques de HA rendent ces champs : `model.plain_text` insère un espace de largeur nulle dans `{{`, `{%` et `{#`, y compris pour le titre de tâche utilisé par défaut. Vérifié par `scripts/verify_ha_runtime.py`. (Décision du 2026-12-09.)
+- **S33** : les seuls services appelés sont `notify.mobile_app_*`, construits à partir du registre des appareils, jamais à partir d'un nom de service fourni par un client. Aucun appel réseau direct (S11). (Décision du 2026-12-09.)
+- **S34** : un message qui est une commande de l'application compagnon (`clear_notification`, `remove_channel`, `request_location_update`, `update_widgets`, `update_sensors`, `tts`, `command_*`) est refusé ; les clés de `data` sont fixées par le serveur. (Décision du 2026-12-09.)
+- **S35** : les logs d'échec de notification contiennent l'id de tâche, l'id d'appareil, le nom du service et le type d'exception, jamais le titre ni le message. (Décision du 2026-12-09.)
 
 ### CI, scripts et livraison
 

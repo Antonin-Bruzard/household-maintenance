@@ -1,6 +1,7 @@
 {
   "domain": "household_maintenance",
   "name": "Household Maintenance",
+  "after_dependencies": ["mobile_app"],
   "codeowners": ["@Antonin-Bruzard"],
   "config_flow": true,
   "documentation": "https://github.com/Antonin-Bruzard/household-maintenance",

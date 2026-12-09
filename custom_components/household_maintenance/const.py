@@ -7,8 +7,9 @@ STORAGE_KEY = f"{DOMAIN}.tasks"
 # v3 -> v4 migration is a no-op). Version 5: optional entity ``trigger`` and the
 # persisted trigger state. Version 6: household ``members``, ``last_member_id``
 # and the per-task ``icon`` field (history entries gain ``kind`` and
-# ``member_id``). Older stores are migrated on load (see store.py).
-STORAGE_VERSION = 6
+# ``member_id``). Version 7: per-task ``notify`` and ``notify_state``, and the
+# ``end_count`` / ``max_minutes`` settings of ``cycle_end`` triggers. Older stores are migrated on load (see store.py).
+STORAGE_VERSION = 7
 DATA_STORE = "store"
 # Read-only task template catalog shipped with the integration (see catalog.py).
 CATALOG_DIRECTORY = "catalog"

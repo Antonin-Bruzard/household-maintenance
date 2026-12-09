@@ -85,6 +85,28 @@ TRIGGER_ENTITY_MAX_LENGTH = 255
 TRIGGER_TO_MAX_LENGTH = 64
 TRIGGER_POWER_RANGE = (0, 100000)
 TRIGGER_MINUTES_RANGE = (0, 240)
+# cycle_end: number of passes below the end threshold, and the longest running
+# phase (0 disables the limit).
+TRIGGER_END_COUNT_RANGE = (1, 10)
+TRIGGER_MAX_MINUTES_RANGE = (0, 1440)
+DEFAULT_END_COUNT = 1
+DEFAULT_MAX_MINUTES = 0
+
+# Notifications (optional per-task ``notify`` field and config entry options).
+NOTIFY_TITLE_MAX_LENGTH = 100
+NOTIFY_MESSAGE_MAX_LENGTH = 500
+NOTIFY_CHANNEL_MAX_LENGTH = 64
+NOTIFY_MAX_DEVICES = 10
+_DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# The companion app reads these message values as commands, not as text.
+_NOTIFY_COMMANDS = frozenset(
+    {"clear_notification", "remove_channel", "request_location_update", "update_widgets", "update_sensors", "tts"}
+)
+NOTIFY_COMMAND_PREFIX = "command_"
+NOTIFY_DEFAULT_CHANNEL = "Maintenance"
+NOTIFY_DEFAULT_WINDOW = ("09:00", "23:00")
+NOTIFY_DEFAULT_MESSAGES = {"fr": "Tâche à faire.", "en": "Task due."}
+NOTIFY_TAG_PREFIX = "household_maintenance_"
 _ENTITY_ID_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 TRIGGER_PHASE_IDLE = "idle"
@@ -105,6 +127,7 @@ _FIELD_ORDER = (
     "assignees",
     "concrete_risk",
     "icon",
+    "notify",
 )
 EDITABLE_FIELDS = frozenset(_FIELD_ORDER)
 # Accepted in ``changes`` on top of EDITABLE_FIELDS; recorded as a declared
@@ -169,6 +192,7 @@ _DEFAULTS: dict[str, Any] = {
     "assignees": [],
     "concrete_risk": False,
     "icon": None,
+    "notify": None,
 }
 
 
@@ -434,7 +458,11 @@ def validate_trigger(value: Any) -> dict[str, Any] | None:
 
     * ``{"type": "state", "entity_id": ..., "to": ...}``
     * ``{"type": "cycle_end", "entity_id": ..., "start_above_w": ...,
-      "start_for_min": ..., "end_below_w": ..., "end_for_min": ...}``
+      "start_for_min": ..., "end_below_w": ..., "end_for_min": ...,
+      "end_count": ..., "max_minutes": ...}``
+
+    ``end_count`` (default 1) and ``max_minutes`` (default 0, disabled) are
+    optional on input and always present on output.
     """
     if value is None:
         return None
@@ -450,16 +478,11 @@ def validate_trigger(value: Any) -> dict[str, Any] | None:
         if not isinstance(to, str) or not 1 <= len(to) <= TRIGGER_TO_MAX_LENGTH:
             raise ValueError(f"trigger to must be a string of 1 to {TRIGGER_TO_MAX_LENGTH} characters")
         return {"type": kind, "entity_id": _validate_entity_id(value.get("entity_id")), "to": to}
-    if set(value) != {
-        "type",
-        "entity_id",
-        "start_above_w",
-        "start_for_min",
-        "end_below_w",
-        "end_for_min",
-    }:
+    required = {"type", "entity_id", "start_above_w", "start_for_min", "end_below_w", "end_for_min"}
+    if not required <= set(value) or set(value) - required - {"end_count", "max_minutes"}:
         raise ValueError(
-            "cycle_end trigger accepts only type, entity_id, start_above_w, start_for_min, end_below_w and end_for_min"
+            "cycle_end trigger needs type, entity_id, start_above_w, start_for_min, end_below_w and end_for_min,"
+            " and accepts only end_count and max_minutes besides"
         )
     start_above = _validate_power(value.get("start_above_w"), "start_above_w")
     end_below = _validate_power(value.get("end_below_w"), "end_below_w")
@@ -472,7 +495,20 @@ def validate_trigger(value: Any) -> dict[str, Any] | None:
         "start_for_min": _validate_trigger_minutes(value.get("start_for_min"), "start_for_min"),
         "end_below_w": end_below,
         "end_for_min": _validate_trigger_minutes(value.get("end_for_min"), "end_for_min"),
+        "end_count": _validate_bounded_int(
+            value.get("end_count", DEFAULT_END_COUNT), "end_count", TRIGGER_END_COUNT_RANGE
+        ),
+        "max_minutes": _validate_bounded_int(
+            value.get("max_minutes", DEFAULT_MAX_MINUTES), "max_minutes", TRIGGER_MAX_MINUTES_RANGE
+        ),
     }
+
+
+def _validate_bounded_int(value: Any, field: str, bounds: tuple[int, int]) -> int:
+    low, high = bounds
+    if not _is_int(value) or not low <= value <= high:
+        raise ValueError(f"{field} must be an integer between {low} and {high}")
+    return value
 
 
 def default_trigger_state() -> dict[str, Any]:
@@ -485,7 +521,19 @@ def default_trigger_state() -> dict[str, Any]:
         "unavailable": False,
         "paused_since": None,
         "last_value": None,
+        # cycle_end: passes below the end threshold counted in the running
+        # cycle, whether the next pass may count, and the start of the
+        # ``max_minutes`` countdown (``since`` shifted by unavailability).
+        "end_passes": 0,
+        "armed": True,
+        "max_since": None,
     }
+
+
+def _reset_cycle(state: dict[str, Any]) -> None:
+    state.update(
+        phase=TRIGGER_PHASE_IDLE, since=None, pending_since=None, end_passes=0, armed=True, max_since=None
+    )
 
 
 def public_trigger_state(state: Any) -> dict[str, Any]:
@@ -499,6 +547,7 @@ def public_trigger_state(state: Any) -> dict[str, Any]:
         "since": state.get("since"),
         "last_fired_at": state.get("last_fired_at"),
         "unavailable": bool(state.get("unavailable")),
+        "end_passes": state.get("end_passes", 0),
     }
 
 
@@ -530,6 +579,12 @@ def advance_trigger(
     unknown or (for ``cycle_end``) not numeric. An unavailable entity freezes
     the state: nothing fires, nothing is cancelled, and elapsed durations do
     not grow while it is unavailable (E2).
+
+    A ``cycle_end`` cycle ends on the ``end_count``-th pass below
+    ``end_below_w`` held ``end_for_min`` minutes; a pass counts only after the
+    power went back to ``end_below_w`` or more since the previous one. A cycle
+    running ``max_minutes`` or longer goes back to idle without firing: the
+    caller sees a phase going from started to idle with ``fired`` false.
     """
     _require_aware(now)
     previous = deepcopy(state) if isinstance(state, dict) else default_trigger_state()
@@ -562,6 +617,7 @@ def advance_trigger(
         if paused_since is not None:
             delta = now - paused_since
             result["pending_since"] = _shift_timestamp(result.get("pending_since"), delta)
+            result["max_since"] = _shift_timestamp(result.get("max_since"), delta)
         result["unavailable"] = False
         result["paused_since"] = None
 
@@ -584,25 +640,41 @@ def advance_trigger(
                 result["pending_since"] = iso(now)
             pending = _parse_state_timestamp(result.get("pending_since"))
             if pending is not None and now - pending >= start_for:
+                _reset_cycle(result)
                 result["phase"] = TRIGGER_PHASE_STARTED
-                result["since"] = iso(now)
-                result["pending_since"] = None
+                result["since"] = result["max_since"] = iso(now)
         else:
             result["pending_since"] = None
-    else:
-        if power < end_below:
-            if result.get("pending_since") is None:
-                result["pending_since"] = iso(now)
-            pending = _parse_state_timestamp(result.get("pending_since"))
-            if pending is not None and now - pending >= end_for:
+        return result, False
+
+    if power >= end_below:
+        result["pending_since"] = None
+        result["armed"] = True
+    elif result["armed"]:
+        if result.get("pending_since") is None:
+            result["pending_since"] = iso(now)
+        pending = _parse_state_timestamp(result.get("pending_since"))
+        if pending is not None and now - pending >= end_for:
+            result["end_passes"] += 1
+            result["armed"] = False
+            result["pending_since"] = None
+            if result["end_passes"] >= trigger.get("end_count", DEFAULT_END_COUNT):
                 fired = True
-                result["phase"] = TRIGGER_PHASE_IDLE
-                result["since"] = None
-                result["pending_since"] = None
+                _reset_cycle(result)
                 result["last_fired_at"] = iso(now)
-        else:
-            result["pending_since"] = None
+    limit = _cycle_limit(trigger, result)
+    if limit is not None and now >= limit:
+        _reset_cycle(result)
     return result, fired
+
+
+def _cycle_limit(trigger: dict[str, Any], state: dict[str, Any]) -> datetime | None:
+    """When the running cycle is abandoned, or ``None`` without a limit."""
+    minutes = trigger.get("max_minutes", DEFAULT_MAX_MINUTES)
+    if not minutes or state.get("phase") != TRIGGER_PHASE_STARTED:
+        return None
+    start = _parse_state_timestamp(state.get("max_since") or state.get("since"))
+    return start + timedelta(minutes=minutes) if start is not None else None
 
 
 def prime_trigger(trigger: dict[str, Any], state: Any, value: Any, *, now: datetime) -> dict[str, Any]:
@@ -625,11 +697,15 @@ def prime_trigger(trigger: dict[str, Any], state: Any, value: Any, *, now: datet
         return result
 
     if value is None:
+        if not result["unavailable"] or result.get("paused_since") is None:
+            result["paused_since"] = iso(now)
         result["unavailable"] = True
-        result["paused_since"] = iso(now)
         result["pending_since"] = None
         return result
 
+    paused_since = _parse_state_timestamp(result.get("paused_since"))
+    if result["unavailable"] and paused_since is not None:
+        result["max_since"] = _shift_timestamp(result.get("max_since"), now - paused_since)
     result["unavailable"] = False
     result["paused_since"] = None
     try:
@@ -638,30 +714,36 @@ def prime_trigger(trigger: dict[str, Any], state: Any, value: Any, *, now: datet
         result["unavailable"] = True
         result["paused_since"] = iso(now)
         return result
+    if result["phase"] == TRIGGER_PHASE_STARTED and power >= trigger["end_below_w"]:
+        result["armed"] = True
     qualifies = (
         power > trigger["start_above_w"]
         if result["phase"] == TRIGGER_PHASE_IDLE
-        else power < trigger["end_below_w"]
+        else power < trigger["end_below_w"] and result["armed"]
     )
     result["pending_since"] = iso(now) if qualifies else None
     return result
 
 
 def trigger_next_deadline(trigger: dict[str, Any], state: Any) -> datetime | None:
-    """Return when a pending cycle phase should next be evaluated, if any."""
+    """Return when a cycle should next be evaluated without a new value, if ever."""
     if trigger["type"] != TRIGGER_TYPE_CYCLE_END or not isinstance(state, dict):
         return None
     if state.get("unavailable"):
         return None
+    deadlines = []
     pending = _parse_state_timestamp(state.get("pending_since"))
-    if pending is None:
-        return None
-    minutes = (
-        trigger["start_for_min"]
-        if state.get("phase") == TRIGGER_PHASE_IDLE
-        else trigger["end_for_min"]
-    )
-    return pending + timedelta(minutes=minutes)
+    if pending is not None:
+        minutes = (
+            trigger["start_for_min"]
+            if state.get("phase") == TRIGGER_PHASE_IDLE
+            else trigger["end_for_min"]
+        )
+        deadlines.append(pending + timedelta(minutes=minutes))
+    limit = _cycle_limit(trigger, state)
+    if limit is not None:
+        deadlines.append(limit)
+    return min(deadlines, default=None)
 
 
 def _validate_due_at(value: Any) -> str | None:
@@ -796,6 +878,7 @@ def _normalise_fields(
     area_ids: Collection[str] | None,
     user_ids: Collection[str] | None,
     entity_ids: Collection[str] | None,
+    device_ids: Collection[str] | None,
 ) -> dict[str, Any]:
     """Validate a merged candidate.
 
@@ -828,6 +911,9 @@ def _normalise_fields(
     )
     result["concrete_risk"] = _validate_concrete_risk(candidate.get("concrete_risk"))
     result["icon"] = _validate_icon(candidate.get("icon"))
+    result["notify"] = validate_notify(
+        candidate.get("notify"), device_ids if "notify" in provided else None
+    )
 
     kind = result["recurrence"]["type"]
     if result["trigger"] is not None and kind != RECURRENCE_TRIGGERED:
@@ -863,6 +949,7 @@ def build_task(
     area_ids: Collection[str] | None = None,
     user_ids: Collection[str] | None = None,
     entity_ids: Collection[str] | None = None,
+    device_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Create a validated v2 task from a creation payload.
 
@@ -874,7 +961,14 @@ def build_task(
     if "recurrence" not in payload:
         raise ValueError("recurrence is required")
     candidate = {**deepcopy(_DEFAULTS), **deepcopy(payload)}
-    task = _normalise_fields(candidate, set(payload), area_ids=area_ids, user_ids=user_ids, entity_ids=entity_ids)
+    task = _normalise_fields(
+        candidate,
+        set(payload),
+        area_ids=area_ids,
+        user_ids=user_ids,
+        entity_ids=entity_ids,
+        device_ids=device_ids,
+    )
     anchor = None
     if task["recurrence"]["type"] == RECURRENCE_WEEKLY:
         anchor = _anchor_monday(now)
@@ -889,6 +983,7 @@ def build_task(
         "anchor": anchor,
         "history": [],
         "trigger_state": default_trigger_state(),
+        "notify_state": default_notify_state(),
         "done_at": None,
         "created_at": stamp,
         "updated_at": stamp,
@@ -903,6 +998,7 @@ def apply_changes(
     area_ids: Collection[str] | None = None,
     user_ids: Collection[str] | None = None,
     entity_ids: Collection[str] | None = None,
+    device_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Return a copy of ``task`` with validated administrator changes applied.
 
@@ -928,8 +1024,18 @@ def apply_changes(
         candidate["due_at"] = None
     if last_done is not None:
         candidate = declare_last_done(candidate, last_done, recompute_due="due_at" not in changes)
-    updated = _normalise_fields(candidate, set(changes), area_ids=area_ids, user_ids=user_ids, entity_ids=entity_ids)
-    if "trigger" in changes and changes["trigger"] != task.get("trigger"):
+    if device_ids is not None:
+        # A phone removed since it was chosen must not block an unrelated edit.
+        device_ids = set(device_ids) | set((task.get("notify") or {}).get("devices") or [])
+    updated = _normalise_fields(
+        candidate,
+        set(changes),
+        area_ids=area_ids,
+        user_ids=user_ids,
+        entity_ids=entity_ids,
+        device_ids=device_ids,
+    )
+    if "trigger" in changes and updated["trigger"] != task.get("trigger"):
         updated["trigger_state"] = default_trigger_state()
     if updated["recurrence"]["type"] == RECURRENCE_WEEKLY:
         if not updated.get("anchor"):
@@ -1214,6 +1320,8 @@ def present(
     item.setdefault("trigger", None)
     item.setdefault("icon", None)
     item.setdefault("grace_days", 0)
+    item.setdefault("notify", None)
+    item.pop("notify_state", None)
     if task.get("recurrence", {}).get("type") == RECURRENCE_TRIGGERED:
         item["trigger_state"] = public_trigger_state(task.get("trigger_state"))
     else:
@@ -1301,6 +1409,7 @@ def activate_template(
     area_ids: Collection[str] | None = None,
     user_ids: Collection[str] | None = None,
     entity_ids: Collection[str] | None = None,
+    device_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Create a task from a catalog template and one activation item.
 
@@ -1378,7 +1487,15 @@ def activate_template(
             payload["due_at"] = iso(now + timedelta(days=recurrence["days"]))
     elif recurrence["type"] == RECURRENCE_WEEKLY and payload.get("due_at") is None:
         payload["due_at"] = iso(next_weekly_occurrence(recurrence, _anchor_monday(now), now))
-    task = build_task(payload, task_id=task_id, now=now, area_ids=area_ids, user_ids=user_ids, entity_ids=entity_ids)
+    task = build_task(
+        payload,
+        task_id=task_id,
+        now=now,
+        area_ids=area_ids,
+        user_ids=user_ids,
+        entity_ids=entity_ids,
+        device_ids=device_ids,
+    )
     task["template_id"] = template_id
     task["template_revision_seen"] = template["revision"]
     if last_done is not None:
@@ -1693,6 +1810,244 @@ def can_undo(snapshot: dict[str, Any], user_id: str | None, is_admin: bool) -> b
 
 
 # --------------------------------------------------------------------------
+# Notifications
+# --------------------------------------------------------------------------
+
+
+def _validate_notify_text(value: Any, field: str, max_length: int) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string or null")
+    text = value.strip()
+    if len(text) > max_length:
+        raise ValueError(f"{field} must be at most {max_length} characters")
+    return text or None
+
+
+def _validate_device_ids(value: Any, field: str, known: Collection[str] | None = None) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"{field} must be a list of device ids")
+    result: list[str] = []
+    for device_id in value:
+        if not isinstance(device_id, str) or not _DEVICE_ID_PATTERN.fullmatch(device_id):
+            raise ValueError(f"{field} must contain device id strings")
+        if known is not None and device_id not in known:
+            raise ValueError(f"device {device_id} is not a Home Assistant mobile app device")
+        if device_id not in result:
+            result.append(device_id)
+    if len(result) > NOTIFY_MAX_DEVICES:
+        raise ValueError(f"{field} must contain at most {NOTIFY_MAX_DEVICES} devices")
+    return result
+
+
+def validate_notify(value: Any, device_ids: Collection[str] | None = None) -> dict[str, Any] | None:
+    """Validate and normalise the optional ``notify`` field of a task (S17).
+
+    ``None`` means disabled. A ``null`` override inherits the integration
+    option. ``device_ids`` are the known mobile app devices (``None`` skips the
+    existence check).
+    """
+    if value is None:
+        return None
+    keys = {"enabled", "devices", "title", "message", "channel", "home_only"}
+    if not isinstance(value, dict) or set(value) - keys:
+        raise ValueError("notify accepts only enabled, devices, title, message, channel and home_only")
+    if not isinstance(value.get("enabled"), bool):
+        raise ValueError("notify.enabled must be a boolean")
+    home_only = value.get("home_only")
+    if home_only is not None and not isinstance(home_only, bool):
+        raise ValueError("notify.home_only must be a boolean or null")
+    devices = value.get("devices")
+    if devices is not None:
+        devices = _validate_device_ids(devices, "notify.devices", device_ids) or None
+    message = _validate_notify_text(value.get("message"), "notify.message", NOTIFY_MESSAGE_MAX_LENGTH)
+    if message is not None:
+        folded = message.casefold()
+        if folded in _NOTIFY_COMMANDS or folded.startswith(NOTIFY_COMMAND_PREFIX):
+            raise ValueError("notify.message cannot be a companion app command")
+    return {
+        "enabled": value["enabled"],
+        "devices": devices,
+        "title": _validate_notify_text(value.get("title"), "notify.title", NOTIFY_TITLE_MAX_LENGTH),
+        "message": message,
+        "channel": _validate_notify_text(value.get("channel"), "notify.channel", NOTIFY_CHANNEL_MAX_LENGTH),
+        "home_only": home_only,
+    }
+
+
+def validate_notify_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalise the notification options of the config entry, defaults applied.
+
+    Raises ``ValueError`` whose message is the faulty option key, so the
+    options flow can attach the error to its field. Times accept ``HH:MM`` or
+    ``HH:MM:SS`` (the Home Assistant time selector) and keep ``HH:MM``.
+    """
+    result: dict[str, Any] = {}
+    try:
+        result["notify_devices"] = _validate_device_ids(
+            list(options.get("notify_devices") or []), "notify_devices"
+        )
+    except ValueError:
+        raise ValueError("notify_devices") from None
+    for key, default in (("notify_window_enabled", True), ("notify_home_only", False)):
+        value = options.get(key, default)
+        if not isinstance(value, bool):
+            raise ValueError(key)
+        result[key] = value
+    for key, default in zip(("notify_window_start", "notify_window_end"), NOTIFY_DEFAULT_WINDOW):
+        value = options.get(key, default)
+        if isinstance(value, str) and re.fullmatch(r"\d\d:\d\d:[0-5]\d", value):
+            value = value[:5]
+        if not isinstance(value, str) or not _TIME_PATTERN.fullmatch(value):
+            raise ValueError(key)
+        result[key] = value
+    try:
+        channel = _validate_notify_text(options.get("notify_channel"), "notify_channel", NOTIFY_CHANNEL_MAX_LENGTH)
+    except ValueError:
+        raise ValueError("notify_channel") from None
+    result["notify_channel"] = channel or NOTIFY_DEFAULT_CHANNEL
+    return result
+
+
+def in_notify_window(moment: datetime, options: Mapping[str, Any]) -> bool:
+    """Whether the local time of ``moment`` is inside ``[start, end)``.
+
+    A start after the end wraps past midnight; equal values mean all day.
+    """
+    if not options["notify_window_enabled"]:
+        return True
+    start = _parse_time(options["notify_window_start"])
+    end = _parse_time(options["notify_window_end"])
+    current = (moment.hour, moment.minute)
+    if start == end:
+        return True
+    if start < end:
+        return start <= current < end
+    return current >= start or current < end
+
+
+def notification_allowed(due_at: str, now: datetime, options: Mapping[str, Any]) -> bool:
+    """Both the due time and the sending time must be inside the window.
+
+    Checking the due time too means a notification missed outside the window
+    (Home Assistant was stopped) is never sent later.
+    """
+    due = parse_datetime(due_at).astimezone(now.tzinfo)
+    return in_notify_window(due, options) and in_notify_window(now, options)
+
+
+def default_notify_state() -> dict[str, Any]:
+    """``due_at``: the due date already handled; ``sent_to``: phones to clear."""
+    return {"due_at": None, "sent_to": []}
+
+
+def notify_enabled(task: Mapping[str, Any]) -> bool:
+    return bool((task.get("notify") or {}).get("enabled"))
+
+
+def due_reached(task: Mapping[str, Any], now: datetime) -> bool:
+    """Whether the due date of an unfinished task has been reached."""
+    if task.get("done_at") and task["recurrence"]["type"] == RECURRENCE_ONCE:
+        return False
+    return task.get("due_at") is not None and parse_datetime(task["due_at"]) <= now
+
+
+def plan_notifications(
+    before: Mapping[str, Mapping[str, Any]], tasks: Iterable[Mapping[str, Any]], now: datetime
+) -> tuple[dict[str, dict[str, Any]], list[str], list[tuple[str, list[str]]]]:
+    """Decide what to notify after a change; return ``(states, send, clear)``.
+
+    ``before`` maps task ids to the tasks as they were before the change (the
+    current tasks themselves for a timer or a start-up). ``states`` holds the
+    ``notify_state`` to store, ``send`` the task ids that just became due and
+    ``clear`` the ``(task_id, device_ids)`` notifications to remove.
+
+    A task is notified once per due date. A task created already due, or that
+    was already due when its date was edited or its notification enabled, is
+    marked as handled without a notification.
+    """
+    _require_aware(now)
+    states: dict[str, dict[str, Any]] = {}
+    send: list[str] = []
+    clear: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
+    for task in tasks:
+        task_id = task["id"]
+        seen.add(task_id)
+        state = task.get("notify_state") or default_notify_state()
+        if not due_reached(task, now):
+            if state["sent_to"]:
+                clear.append((task_id, list(state["sent_to"])))
+                states[task_id] = {**state, "sent_to": []}
+            continue
+        if not notify_enabled(task) or state["due_at"] == task["due_at"]:
+            continue
+        states[task_id] = {"due_at": task["due_at"], "sent_to": list(state["sent_to"])}
+        old = before.get(task_id)
+        silent = old is None or (
+            due_reached(old, now) and (old.get("due_at") != task["due_at"] or not notify_enabled(old))
+        )
+        if not silent:
+            send.append(task_id)
+    for task_id, old in before.items():
+        sent_to = (old.get("notify_state") or {}).get("sent_to")
+        if task_id not in seen and sent_to:
+            clear.append((task_id, list(sent_to)))
+    return states, send, clear
+
+
+def next_notification_at(tasks: Iterable[Mapping[str, Any]], now: datetime) -> datetime | None:
+    """The next future due date that must raise a notification."""
+    upcoming = [
+        parse_datetime(task["due_at"])
+        for task in tasks
+        if notify_enabled(task)
+        and task.get("due_at") is not None
+        and not task.get("done_at")
+        and parse_datetime(task["due_at"]) > now
+    ]
+    return min(upcoming, default=None)
+
+
+def plain_text(value: str) -> str:
+    """Make a text that a Jinja-rendering notify service returns unchanged.
+
+    Home Assistant renders ``title`` and ``message`` of legacy notify services
+    as templates. A zero-width space between the two characters of every
+    opening delimiter keeps the text visible and leaves nothing to render.
+    """
+    return re.sub(r"\{(?=[{%#])", "{\u200b", value)
+
+
+def notification_tag(task_id: str) -> str:
+    return f"{NOTIFY_TAG_PREFIX}{task_id}"
+
+
+def notification_payload(
+    task: Mapping[str, Any], options: Mapping[str, Any], *, language: str, icon: str
+) -> dict[str, Any]:
+    """Service data announcing that ``task`` is due."""
+    notify = task.get("notify") or {}
+    default_message = NOTIFY_DEFAULT_MESSAGES["fr" if language.lower().startswith("fr") else "en"]
+    return {
+        "title": plain_text(notify.get("title") or task["title"]),
+        "message": plain_text(notify.get("message") or default_message),
+        "data": {
+            "tag": notification_tag(task["id"]),
+            "channel": plain_text(notify.get("channel") or options["notify_channel"]),
+            "notification_icon": icon,
+            "sticky": "true",
+        },
+    }
+
+
+def clear_payload(task_id: str) -> dict[str, Any]:
+    """Service data removing the notification of a task from a phone."""
+    return {"message": "clear_notification", "data": {"tag": notification_tag(task_id)}}
+
+
+# --------------------------------------------------------------------------
 # Storage migration
 # --------------------------------------------------------------------------
 
@@ -1855,6 +2210,42 @@ def migrate_v5_to_v6(data: Any, templates: Mapping[str, dict[str, Any]] | None =
     return {"tasks": tasks, "members": [], "last_member_id": None}
 
 
+def migrate_v6_to_v7(data: Any) -> dict[str, Any]:
+    """Convert the whole v6 store payload to v7 (A12).
+
+    Version 7 adds the optional ``notify`` field (``null``: no existing task
+    starts notifying), the internal ``notify_state``, and the ``end_count`` /
+    ``max_minutes`` settings of ``cycle_end`` triggers with their counters in
+    the trigger state. A running cycle is kept.
+    """
+    if data is None:
+        return {"tasks": [], "members": [], "last_member_id": None}
+    if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
+        raise ValueError("Stored v6 maintenance data is invalid")
+    tasks: list[dict[str, Any]] = []
+    for task in data.get("tasks", []):
+        if not isinstance(task, dict):
+            raise ValueError("Stored v6 task is invalid")
+        migrated = deepcopy(task)
+        migrated.setdefault("notify", None)
+        migrated.setdefault("notify_state", default_notify_state())
+        trigger = migrated.get("trigger")
+        if isinstance(trigger, dict) and trigger.get("type") == TRIGGER_TYPE_CYCLE_END:
+            trigger.setdefault("end_count", DEFAULT_END_COUNT)
+            trigger.setdefault("max_minutes", DEFAULT_MAX_MINUTES)
+        state = migrated.get("trigger_state")
+        if isinstance(state, dict):
+            state.setdefault("end_passes", 0)
+            state.setdefault("armed", True)
+            state.setdefault("max_since", state.get("since"))
+        tasks.append(migrated)
+    return {
+        "tasks": tasks,
+        "members": data.get("members", []),
+        "last_member_id": data.get("last_member_id"),
+    }
+
+
 def validate_stored_task(task: Any) -> None:
     """Validate one task read from ``.storage``; raise ``ValueError`` on corruption.
 
@@ -1876,6 +2267,17 @@ def validate_stored_task(task: Any) -> None:
     if state is not None:
         if not isinstance(state, dict) or state.get("phase") not in TRIGGER_PHASES:
             raise ValueError("Stored task trigger state is invalid")
+        passes = state.get("end_passes", 0)
+        if not _is_int(passes) or not 0 <= passes <= TRIGGER_END_COUNT_RANGE[1]:
+            raise ValueError("Stored task trigger state is invalid")
+    validate_notify(task.get("notify"))
+    notify_state = task.get("notify_state")
+    if notify_state is not None:
+        if not isinstance(notify_state, dict) or set(notify_state) != {"due_at", "sent_to"}:
+            raise ValueError("Stored task notification state is invalid")
+        if notify_state["due_at"] is not None:
+            parse_datetime(notify_state["due_at"], "notify_state.due_at")
+        _validate_device_ids(notify_state["sent_to"], "notify_state.sent_to")
     if recurrence.get("type") == RECURRENCE_WEEKLY:
         _parse_anchor(task.get("anchor"))
     if task.get("icon") is not None:

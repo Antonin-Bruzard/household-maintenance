@@ -14,7 +14,7 @@ from .const import (
     PANEL_ICON,
     PANEL_TITLE,
 )
-from .model import validate_sidebar_title
+from .model import validate_notify_options, validate_sidebar_title
 
 
 class HouseholdMaintenanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -36,7 +36,7 @@ class HouseholdMaintenanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class HouseholdMaintenanceOptionsFlow(config_entries.OptionsFlow):
-    """Customise the sidebar panel name and icon without restarting Home Assistant."""
+    """Sidebar entry and notification defaults, applied without a restart."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
@@ -47,10 +47,21 @@ class HouseholdMaintenanceOptionsFlow(config_entries.OptionsFlow):
                 )
             except ValueError:
                 errors[CONF_SIDEBAR_TITLE] = "invalid_title"
+            try:
+                user_input.update(validate_notify_options(user_input))
+            except ValueError as exc:
+                errors[str(exc)] = "invalid_notify"
             if not errors:
                 return self.async_create_entry(data=user_input)
 
         options = self.config_entry.options
+        if user_input is not None:
+            # Show the refused input again, not the saved options.
+            options = {**options, **user_input}
+        try:
+            notify = validate_notify_options(options)
+        except ValueError:
+            notify = validate_notify_options({})
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -63,6 +74,29 @@ class HouseholdMaintenanceOptionsFlow(config_entries.OptionsFlow):
                         CONF_SIDEBAR_ICON,
                         default=options.get(CONF_SIDEBAR_ICON, PANEL_ICON),
                     ): selector.IconSelector(),
+                    # Suggested values, not defaults, so the field can be emptied.
+                    vol.Optional(
+                        "notify_devices",
+                        description={"suggested_value": notify["notify_devices"]},
+                    ): selector.DeviceSelector(
+                        selector.DeviceSelectorConfig(integration="mobile_app", multiple=True)
+                    ),
+                    vol.Optional(
+                        "notify_window_enabled", default=notify["notify_window_enabled"]
+                    ): selector.BooleanSelector(),
+                    vol.Optional(
+                        "notify_window_start", default=notify["notify_window_start"]
+                    ): selector.TimeSelector(),
+                    vol.Optional(
+                        "notify_window_end", default=notify["notify_window_end"]
+                    ): selector.TimeSelector(),
+                    vol.Optional(
+                        "notify_home_only", default=notify["notify_home_only"]
+                    ): selector.BooleanSelector(),
+                    vol.Optional(
+                        "notify_channel",
+                        description={"suggested_value": notify["notify_channel"]},
+                    ): str,
                 }
             ),
             errors=errors,

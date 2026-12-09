@@ -182,6 +182,27 @@ const I18N = {
     "trigger.startFor": "Durée au-dessus (min)",
     "trigger.endBelow": "Puissance de fin (W)",
     "trigger.endFor": "Durée sous le seuil (min)",
+    "trigger.endCount": "Passages sous le seuil avant la fin",
+    "trigger.endCountHint": "1 à 10. Mettre 2 si la machine passe sous le seuil pendant le séchage.",
+    "trigger.maxMinutes": "Durée maximale du cycle (min)",
+    "trigger.maxMinutesHint": "0 à 1440, 0 = sans limite. Au-delà, le cycle est ignoré.",
+    "trigger.passes": "Passage {count}/{total}",
+    "notify.title": "Notification",
+    "notify.enabled": "Notifier quand la tâche devient à faire",
+    "notify.devices": "Téléphones",
+    "notify.devicesHint": "Aucun coché : les téléphones des réglages de l'intégration.",
+    "notify.noDevices": "Aucun téléphone avec l'application Home Assistant.",
+    "notify.unknownDevice": "Appareil inconnu",
+    "notify.heading": "Titre",
+    "notify.headingHint": "Vide : le titre de la tâche.",
+    "notify.message": "Message",
+    "notify.messageHint": "Vide : un message court par défaut.",
+    "notify.channel": "Channel Android",
+    "notify.channelHint": "Vide : le channel des réglages.",
+    "notify.homeOnly": "Seulement les téléphones à la maison",
+    "notify.inherit": "Comme dans les réglages",
+    "notify.yes": "Oui",
+    "notify.no": "Non",
     "trigger.hint": "Facultatif : la tâche se réveille toute seule quand l'entité reliée change.",
     "trigger.waiting": "En attente",
     "trigger.unavailable": "Entité indisponible",
@@ -191,7 +212,7 @@ const I18N = {
     "trigger.entityRequired": "Choisissez une entité.",
     "trigger.entityInvalid": "Identifiant d'entité invalide (format domaine.objet).",
     "trigger.toRequired": "La valeur est obligatoire (1 à 64 caractères).",
-    "trigger.boundsError": "Seuils invalides : puissance de 0 à 100 000 W, durées de 0 à 240 min, et la fin doit être sous le démarrage.",
+    "trigger.boundsError": "Seuils invalides : puissance de 0 à 100 000 W, durées de 0 à 240 min, passages de 1 à 10, durée maximale de 0 à 1440 min, et la fin doit être sous le démarrage.",
     "form.notice": "Préavis (jours)",
     "form.noticeHint": "Fenêtre « Bientôt » avant l'échéance.",
     "form.estimated": "Durée estimée (min)",
@@ -505,6 +526,27 @@ const I18N = {
     "trigger.startFor": "Time above (min)",
     "trigger.endBelow": "End power (W)",
     "trigger.endFor": "Time below (min)",
+    "trigger.endCount": "Passes below the threshold before the end",
+    "trigger.endCountHint": "1 to 10. Use 2 if the machine drops below the threshold while drying.",
+    "trigger.maxMinutes": "Longest cycle (min)",
+    "trigger.maxMinutesHint": "0 to 1440, 0 = no limit. A longer cycle is ignored.",
+    "trigger.passes": "Pass {count}/{total}",
+    "notify.title": "Notification",
+    "notify.enabled": "Notify when the task becomes due",
+    "notify.devices": "Phones",
+    "notify.devicesHint": "None ticked: the phones set in the integration options.",
+    "notify.noDevices": "No phone with the Home Assistant app.",
+    "notify.unknownDevice": "Unknown device",
+    "notify.heading": "Title",
+    "notify.headingHint": "Empty: the task title.",
+    "notify.message": "Message",
+    "notify.messageHint": "Empty: a short default message.",
+    "notify.channel": "Android channel",
+    "notify.channelHint": "Empty: the channel set in the options.",
+    "notify.homeOnly": "Only phones that are at home",
+    "notify.inherit": "As set in the options",
+    "notify.yes": "Yes",
+    "notify.no": "No",
     "trigger.hint": "Optional: the task wakes up on its own when the linked entity changes.",
     "trigger.waiting": "Waiting",
     "trigger.unavailable": "Entity unavailable",
@@ -514,7 +556,7 @@ const I18N = {
     "trigger.entityRequired": "Choose an entity.",
     "trigger.entityInvalid": "Invalid entity id (domain.object).",
     "trigger.toRequired": "The value is required (1 to 64 characters).",
-    "trigger.boundsError": "Invalid thresholds: power 0 to 100,000 W, durations 0 to 240 min, and the end must be below the start.",
+    "trigger.boundsError": "Invalid thresholds: power 0 to 100,000 W, durations 0 to 240 min, 1 to 10 passes, longest cycle 0 to 1440 min, and the end must be below the start.",
     "form.notice": "Advance notice (days)",
     "form.noticeHint": "“Upcoming” window before the due date.",
     "form.estimated": "Estimated duration (min)",
@@ -938,6 +980,10 @@ function triggerStateText(task, t, hass) {
   else if (state.phase === "started" && state.since) text = t("trigger.cycleSince", { time: formatTime(hass, state.since) });
   else text = t("trigger.waiting");
   const parts = [text];
+  const total = task.trigger.end_count || 1;
+  if (!state.unavailable && state.phase === "started" && total > 1) {
+    parts.push(t("trigger.passes", { count: state.end_passes || 0, total }));
+  }
   if (state.last_fired_at) parts.push(t("trigger.lastFired", { date: formatDate(hass, state.last_fired_at) }));
   return parts.join(" · ");
 }
@@ -2461,6 +2507,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const startFor = numberInput("trigger_start_for", 0, 240, 1, saved.start_for_min ?? preset.start_for_min ?? 5);
     const endBelow = numberInput("trigger_end_below", 0, 100000, 0.1, saved.end_below_w ?? preset.end_below_w ?? 3);
     const endFor = numberInput("trigger_end_for", 0, 240, 1, saved.end_for_min ?? preset.end_for_min ?? 5);
+    const endCount = numberInput("trigger_end_count", 1, 10, 1, saved.end_count ?? 1);
+    const maxMinutes = numberInput("trigger_max_minutes", 0, 1440, 1, saved.max_minutes ?? 0);
     const stateBox = h(
       "div",
       { class: "row" },
@@ -2471,6 +2519,12 @@ class HouseholdMaintenancePanel extends HTMLElement {
       { class: "trigger-cycle" },
       h("div", { class: "row" }, labelled(`${prefix}-start-above`, this._t("trigger.startAbove"), startAbove), labelled(`${prefix}-start-for`, this._t("trigger.startFor"), startFor)),
       h("div", { class: "row" }, labelled(`${prefix}-end-below`, this._t("trigger.endBelow"), endBelow), labelled(`${prefix}-end-for`, this._t("trigger.endFor"), endFor)),
+      h(
+        "div",
+        { class: "row" },
+        labelled(`${prefix}-end-count`, this._t("trigger.endCount"), endCount, this._t("trigger.endCountHint")),
+        labelled(`${prefix}-max-minutes`, this._t("trigger.maxMinutes"), maxMinutes, this._t("trigger.maxMinutesHint")),
+      ),
     );
     const typeField = labelled(`${prefix}-type`, this._t("trigger.type"), type);
     const entityField = labelled(`${prefix}-entity`, this._t("trigger.entity"), picker.element);
@@ -2491,7 +2545,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     type.addEventListener("change", sync);
     sync();
     const getTrigger = () =>
-      this._triggerValues({ type, picker, to, startAbove, startFor, endBelow, endFor });
+      this._triggerValues({ type, picker, to, startAbove, startFor, endBelow, endFor, endCount, maxMinutes });
     return { section, getTrigger, type };
   }
 
@@ -2515,7 +2569,9 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const startFor = parse(f.startFor, 0, 240, true);
     const endBelow = parse(f.endBelow, 0, 100000, false);
     const endFor = parse(f.endFor, 0, 240, true);
-    if (startAbove === null || startFor === null || endBelow === null || endFor === null || endBelow >= startAbove) {
+    const endCount = parse(f.endCount, 1, 10, true);
+    const maxMinutes = parse(f.maxMinutes, 0, 1440, true);
+    if ([startAbove, startFor, endBelow, endFor, endCount, maxMinutes].includes(null) || endBelow >= startAbove) {
       return { error: this._t("trigger.boundsError") };
     }
     return {
@@ -2526,8 +2582,88 @@ class HouseholdMaintenancePanel extends HTMLElement {
         start_for_min: startFor,
         end_below_w: endBelow,
         end_for_min: endFor,
+        end_count: endCount,
+        max_minutes: maxMinutes,
       },
     };
+  }
+
+  _mobileDevices() {
+    const devices = (this._hass && this._hass.devices) || {};
+    return Object.values(devices)
+      .filter((device) => (device.identifiers || []).some((identifier) => identifier[0] === "mobile_app"))
+      .map((device) => ({ id: device.id, name: device.name_by_user || device.name || device.id }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  _notifyControls(existing, prefix = "hm-f-notify") {
+    const saved = existing || {};
+    const chosen = new Set(saved.devices || []);
+    const devices = this._mobileDevices();
+    // A removed phone stays listed so the administrator can untick it.
+    for (const id of chosen) {
+      if (!devices.some((device) => device.id === id)) devices.push({ id, name: this._t("notify.unknownDevice") });
+    }
+    const enabled = h("input", { type: "checkbox", name: "notify_enabled", checked: Boolean(saved.enabled) });
+    const boxes = devices.map((device) => ({
+      device,
+      box: h("input", { type: "checkbox", name: "notify_devices", value: device.id, checked: chosen.has(device.id) }),
+    }));
+    const title = h("input", { type: "text", name: "notify_title", maxlength: "100", value: saved.title || "" });
+    const message = h("textarea", { name: "notify_message", maxlength: "500", value: saved.message || "" });
+    const channel = h("input", { type: "text", name: "notify_channel", maxlength: "64", value: saved.channel || "" });
+    const homeValue = saved.home_only === true ? "yes" : saved.home_only === false ? "no" : "";
+    const homeOnly = h(
+      "select",
+      { name: "notify_home_only" },
+      [["", "notify.inherit"], ["yes", "notify.yes"], ["no", "notify.no"]].map(([value, key]) =>
+        h("option", { value, text: this._t(key), selected: value === homeValue }),
+      ),
+    );
+    homeOnly.value = homeValue;
+    const field = (name, key, control, hint) => labelled(`${prefix}-${name}`, this._t(key), control, hint ? this._t(hint) : undefined);
+    const details = h(
+      "div",
+      { class: "notify-details" },
+      h(
+        "fieldset",
+        {},
+        h("legend", { text: this._t("notify.devices") }),
+        boxes.length
+          ? boxes.map(({ device, box }) => h("label", { class: "check" }, box, device.name))
+          : h("p", { class: "hint", text: this._t("notify.noDevices") }),
+        h("p", { class: "hint", text: this._t("notify.devicesHint") }),
+      ),
+      field("title", "notify.heading", title, "notify.headingHint"),
+      field("message", "notify.message", message, "notify.messageHint"),
+      h("div", { class: "row" }, field("channel", "notify.channel", channel, "notify.channelHint"), field("home", "notify.homeOnly", homeOnly)),
+    );
+    const section = h(
+      "fieldset",
+      { class: "notify-fields" },
+      h("legend", { text: this._t("notify.title") }),
+      h("label", { class: "check" }, enabled, this._t("notify.enabled")),
+      details,
+    );
+    const sync = () => {
+      details.hidden = !enabled.checked;
+    };
+    enabled.addEventListener("change", sync);
+    sync();
+    const getNotify = () => {
+      const ids = boxes.filter(({ box }) => box.checked).map(({ device }) => device.id);
+      const value = {
+        enabled: Boolean(enabled.checked),
+        devices: ids.length ? ids : null,
+        title: title.value.trim() || null,
+        message: message.value.trim() || null,
+        channel: channel.value.trim() || null,
+        home_only: homeOnly.value === "yes" ? true : homeOnly.value === "no" ? false : null,
+      };
+      const empty = !value.enabled && Object.entries(value).every(([key, item]) => key === "enabled" || item === null);
+      return empty ? null : value;
+    };
+    return { section, getNotify };
   }
 
   _buildForm(task) {
@@ -2582,6 +2718,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const lastDone = h("input", { name: "last_done_at", type: "datetime-local", value: "" });
     const trigger = this._triggerControls(t.trigger, null, "hm-f-trigger");
     const icon = this._iconPicker(t.icon || "");
+    const notify = this._notifyControls(t.notify);
     const grace = h("input", {
       name: "grace_days",
       type: "number",
@@ -2636,7 +2773,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
         onsubmit: async (ev) => {
           ev.preventDefault();
           error.textContent = "";
-          const built = this._formValues({ title, description, area, kind, days, weekdays: weekdays.boxes, everyWeeks, weekTime, due, notice, estimated, effort, risk, userBoxes, users, trigger, icon, grace });
+          const built = this._formValues({ title, description, area, kind, days, weekdays: weekdays.boxes, everyWeeks, weekTime, due, notice, estimated, effort, risk, userBoxes, users, trigger, icon, grace, notify });
           if (built.error) {
             error.textContent = built.error;
             return;
@@ -2678,6 +2815,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       h("div", { class: "row" }, field(this._t("form.grace"), grace, this._t("form.graceHint"))),
       assignees,
       h("label", { class: "check" }, risk, this._t("form.risk")),
+      notify.section,
       error,
       h(
         "div",
@@ -2751,6 +2889,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       effort: f.effort.value,
       concrete_risk: f.risk.checked,
       icon: iconValue || null,
+      notify: f.notify ? f.notify.getNotify() : null,
     };
     if (f.users) values.assignees = f.userBoxes.filter(({ box }) => box.checked).map(({ user }) => user.id);
     return { values, dueAt, dueInput: f.due.value };
@@ -2775,6 +2914,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const beforeTrigger = task.trigger || null;
     const afterTrigger = values.trigger || null;
     if (JSON.stringify(beforeTrigger) !== JSON.stringify(afterTrigger)) changes.trigger = afterTrigger;
+    const canonical = (notify) => JSON.stringify(notify ? { ...notify, devices: notify.devices ? [...notify.devices].sort() : null } : null);
+    if (canonical(values.notify) !== canonical(task.notify)) changes.notify = values.notify;
     if (values.assignees) {
       const known = new Set((this._users || []).map((u) => u.id));
       const before = (task.assignees || []).filter((id) => known.has(id)).sort();

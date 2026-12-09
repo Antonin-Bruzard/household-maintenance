@@ -13,16 +13,27 @@
   "options": {
     "step": {
       "init": {
-        "title": "Sidebar entry",
-        "description": "Change the name and icon of the Maintenance entry in the Home Assistant sidebar. The change applies immediately and persists after a restart.",
+        "title": "Sidebar entry and notifications",
+        "description": "Name and icon of the Maintenance sidebar entry, and the defaults of task notifications. Changes apply immediately. Notifications are enabled task by task in the panel.",
         "data": {
           "sidebar_title": "Name",
-          "sidebar_icon": "Icon"
+          "sidebar_icon": "Icon",
+          "notify_devices": "Phones to notify",
+          "notify_window_enabled": "Notify only within a time window",
+          "notify_window_start": "Window start",
+          "notify_window_end": "Window end",
+          "notify_home_only": "Only phones that are at home",
+          "notify_channel": "Android notification channel"
+        },
+        "data_description": {
+          "notify_window_enabled": "A notification due outside the window is dropped, not sent later.",
+          "notify_window_end": "An end before the start spans midnight."
         }
       }
     },
     "error": {
-      "invalid_title": "The name must be 1 to 40 characters after removing spaces at the start and end."
+      "invalid_title": "The name must be 1 to 40 characters after removing spaces at the start and end.",
+      "invalid_notify": "Invalid value."
     }
   },
   "entity": {
