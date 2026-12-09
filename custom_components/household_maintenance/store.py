@@ -58,6 +58,9 @@ class MaintenanceStore:
         self._hass = hass
         self._data: dict[str, Any] = {"tasks": [], "members": [], "last_member_id": None}
         self._lock = asyncio.Lock()
+        # Held by ``_async_apply`` from the notification snapshot to the claim,
+        # so two concurrent operations never hide a transition from each other.
+        self.operation_lock = asyncio.Lock()
         self.catalog = catalog
         # In-memory undo snapshots (U4): not persisted, purged on use and lazily.
         self._undo = model.UndoRegistry()

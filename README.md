@@ -478,7 +478,7 @@ A `triggered` task can be linked directly to a Home Assistant entity in the task
 | Setting | Range | Default | Effect |
 |---|---|---|---|
 | `end_count` | 1–10 | 1 | The task fires on the N-th pass below `end_below_w` held for `end_for_min`. A new pass counts only after the power went back to `end_below_w` or above. |
-| `max_minutes` | 0–1440 | 0 (off) | When a cycle reaches this duration **the task is triggered anyway**, even without a detected end, and the cycle goes back to idle (logged at info level). A machine still above `start_above_w` afterwards can start a new cycle. Time spent `unavailable` does not count. |
+| `max_minutes` | 0–1440 | 0 (off) | When a cycle reaches this duration **the task is triggered anyway**, even without a detected end, and the cycle goes back to idle (logged at info level). A machine still above `start_above_w` afterwards does **not** start a new cycle: the start detector is re-armed only after the power stayed below `end_below_w` for `end_for_min`, so one wash is never detected twice. Time spent `unavailable` does not count. |
 
 `trigger_state.end_passes` is the number of passes counted in the running cycle. After a cycle, `trigger_state.last_cycle` (`{"ended_at", "end_passes", "reason": "end" | "max_minutes"}`) keeps its result until the next one starts, and the panel shows it (`Finished – 2/2 passes`). Example: a dishwasher with an automatic door has a long 3–4 W drying phase before a last peak when the door opens. With `start_above_w: 30`, `start_for_min: 1`, `end_below_w: 10`, `end_for_min: 5`, `end_count: 2`, the task fires 5 minutes after the door peak instead of at the start of drying.
 

@@ -532,6 +532,10 @@ def default_trigger_state() -> dict[str, Any]:
         "max_since": None,
         # Result of the last finished cycle, kept until the next one starts.
         "last_cycle": None,
+        # After a ``max_minutes`` timeout a new cycle may start only once the
+        # power went below ``end_below_w`` for ``end_for_min``: the same
+        # wash must not be detected twice.
+        "start_locked": False,
     }
 
 
@@ -546,6 +550,7 @@ def _finish_cycle(state: dict[str, Any], now: datetime, reason: str) -> None:
     state["last_cycle"] = {"ended_at": iso(now), "end_passes": state["end_passes"], "reason": reason}
     state["last_fired_at"] = iso(now)
     _reset_cycle(state)
+    state["start_locked"] = reason == CYCLE_TIMED_OUT
 
 
 def public_trigger_state(state: Any) -> dict[str, Any]:
@@ -647,6 +652,18 @@ def advance_trigger(
     start_for = timedelta(minutes=trigger["start_for_min"])
     end_for = timedelta(minutes=trigger["end_for_min"])
 
+    if result["phase"] == TRIGGER_PHASE_IDLE and result["start_locked"]:
+        if power < end_below:
+            if result.get("pending_since") is None:
+                result["pending_since"] = iso(now)
+            pending = _parse_state_timestamp(result.get("pending_since"))
+            if pending is not None and now - pending >= end_for:
+                result["start_locked"] = False
+                result["pending_since"] = None
+        else:
+            result["pending_since"] = None
+        return result, False
+
     if result["phase"] == TRIGGER_PHASE_IDLE:
         if power > start_above:
             if result.get("pending_since") is None:
@@ -743,11 +760,12 @@ def prime_trigger(trigger: dict[str, Any], state: Any, value: Any, *, now: datet
         return result
     if result["phase"] == TRIGGER_PHASE_STARTED and power >= trigger["end_below_w"]:
         result["armed"] = True
-    qualifies = (
-        power > trigger["start_above_w"]
-        if result["phase"] == TRIGGER_PHASE_IDLE
-        else power < trigger["end_below_w"] and result["armed"]
-    )
+    if result["phase"] == TRIGGER_PHASE_IDLE:
+        qualifies = (
+            power < trigger["end_below_w"] if result["start_locked"] else power > trigger["start_above_w"]
+        )
+    else:
+        qualifies = power < trigger["end_below_w"] and result["armed"]
     result["pending_since"] = iso(now) if qualifies else None
     return result
 
@@ -761,11 +779,8 @@ def trigger_next_deadline(trigger: dict[str, Any], state: Any) -> datetime | Non
     deadlines = []
     pending = _parse_state_timestamp(state.get("pending_since"))
     if pending is not None:
-        minutes = (
-            trigger["start_for_min"]
-            if state.get("phase") == TRIGGER_PHASE_IDLE
-            else trigger["end_for_min"]
-        )
+        starting = state.get("phase") == TRIGGER_PHASE_IDLE and not state.get("start_locked")
+        minutes = trigger["start_for_min"] if starting else trigger["end_for_min"]
         deadlines.append(pending + timedelta(minutes=minutes))
     limit = _cycle_limit(trigger, state)
     if limit is not None:
@@ -2252,6 +2267,7 @@ def migrate_v6_to_v7(data: Any) -> dict[str, Any]:
             state.setdefault("armed", True)
             state.setdefault("max_since", state.get("since"))
             state.setdefault("last_cycle", None)
+            state.setdefault("start_locked", False)
         tasks.append(migrated)
     return {
         "tasks": tasks,

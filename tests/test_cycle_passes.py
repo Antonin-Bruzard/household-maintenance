@@ -170,6 +170,37 @@ class MaxDurationTest(unittest.TestCase):
         fired, _state = replay(trigger(max_minutes=30), [(0, 50), (26, 4)], 100)
         self.assertEqual(fired, [31])
 
+    def test_power_staying_high_after_a_timeout_does_not_trigger_twice(self) -> None:
+        # Continuous high power for far more than twice the limit: one trigger.
+        fired, state = replay(trigger(max_minutes=30), [(0, 50)], 200)
+        self.assertEqual(fired, [31])
+        self.assertEqual((state["phase"], state["start_locked"]), ("idle", True))
+
+    def test_timeout_completion_then_still_high_then_real_end_triggers_once(self) -> None:
+        fired, state = replay(trigger(max_minutes=30), [(0, 50), (45, 60), (100, 4)], 200)
+        self.assertEqual(fired, [31])
+        self.assertFalse(state["start_locked"], "a real end re-arms the start detector")
+
+    def test_a_drop_then_a_new_rise_detects_a_new_cycle(self) -> None:
+        config = trigger(max_minutes=30)
+        fired, state = replay(config, [(0, 50), (60, 4), (70, 50)], 200)
+        self.assertEqual(fired, [31, 101], "second cycle starts at 71 and times out at 101")
+        self.assertTrue(state["start_locked"])
+
+    def test_a_short_dip_does_not_unlock(self) -> None:
+        # Below the end threshold for less than end_for_min, then high again.
+        fired, state = replay(trigger(max_minutes=30), [(0, 50), (60, 4), (63, 50)], 200)
+        self.assertEqual(fired, [31])
+        self.assertTrue(state["start_locked"])
+
+    def test_prime_follows_the_lock(self) -> None:
+        config = trigger(max_minutes=30)
+        locked = {**model.default_trigger_state(), "start_locked": True}
+        high = model.prime_trigger(config, locked, 50, now=at(0))
+        low = model.prime_trigger(config, locked, 4, now=at(0))
+        self.assertIsNone(high["pending_since"])
+        self.assertIsNotNone(low["pending_since"])
+
     def test_zero_disables_the_limit(self) -> None:
         fired, state = replay(trigger(), [(0, 50)], 5000)
         self.assertEqual((fired, state["phase"]), ([], "started"))

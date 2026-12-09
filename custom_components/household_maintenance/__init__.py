@@ -384,7 +384,26 @@ async def _async_apply(
     Shared by the WebSocket commands and the Home Assistant actions; callers
     check permissions first. Raises ``KeyError`` for an unknown task or member
     and ``ValueError`` for an invalid value or operation.
+
+    Operations run one at a time from the notification snapshot to the
+    notification claim: a completion can no longer slip between a trigger and
+    its planning. Only the claim is under the lock; the notify service calls
+    run in the background.
     """
+    async with _store(hass).operation_lock:
+        return await _async_apply_locked(
+            hass, operation, data, user_id, require_member_id=require_member_id
+        )
+
+
+async def _async_apply_locked(
+    hass: HomeAssistant,
+    operation: str,
+    data: dict,
+    user_id: str | None,
+    *,
+    require_member_id: bool = False,
+) -> dict[str, Any]:
     store = _store(hass)
     notifications: NotificationManager | None = hass.data[DOMAIN].get("notifications")
     before = store.notification_snapshot()
