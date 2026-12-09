@@ -40,9 +40,9 @@ empty title, and confirms both options survive a restart.
 
 For notifications it registers a disposable companion app that receives its
 pushes over the WebSocket channel, then checks the notification of a triggered
-task and of a date reached by the timer, that Jinja delimiters arrive as plain
-text, the ``clear_notification`` on completion, the time window and the admin
-restriction. The ``cycle_end`` pass counter is driven through the real entity.
+task, that Jinja delimiters arrive as plain text, the ``clear_notification`` on
+completion and deletion, that dated tasks refuse ``notify``, the time window and
+the admin restriction. The ``cycle_end`` pass counter is driven through the real entity.
 
 It deliberately prints no bearer token. All credentials are throwaway CI
 values.
@@ -1700,25 +1700,55 @@ def exercise_notifications(token: str, member_token: str, household_member_id: s
             fail(f"Completion did not clear the notification: {cleared}")
         print("A due task notifies once as plain text and completion clears it.")
 
-        due_at = (datetime.now(UTC) + timedelta(seconds=8)).replace(microsecond=0).isoformat()
-        dated = admin.call(
+        second = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI deleted notification",
+                "recurrence": {"type": "triggered"},
+                "notify": {"enabled": True, "title": ""},
+            }
+        )
+        created.append(second["id"])
+        call_service(admin, DOMAIN, "trigger", {"task_id": second["id"]})
+        push = channel.next()
+        if not push or push.get("title") != "CI deleted notification" or push.get("message") != "Task due.":
+            fail(f"Empty texts did not fall back to the defaults: {push}")
+        admin.call({"type": f"{DOMAIN}/delete", "task_id": second["id"]})
+        created.remove(second["id"])
+        if (channel.next() or {}).get("message") != "clear_notification":
+            fail("Deleting a task did not clear its notification")
+        print("An empty title is the task name and deleting a task clears its notification.")
+
+        due_at = (datetime.now(UTC) + timedelta(days=1)).replace(microsecond=0).isoformat()
+        admin.expect_error(
             {
                 "type": f"{DOMAIN}/create",
                 "title": "CI dated notification",
                 "recurrence": {"type": "once"},
                 "due_at": due_at,
                 "notify": {"enabled": True},
+            },
+            "invalid_task",
+        )
+        switched = admin.call(
+            {
+                "type": f"{DOMAIN}/create",
+                "title": "CI switched recurrence",
+                "recurrence": {"type": "triggered"},
+                "notify": {"enabled": True},
             }
         )
-        created.append(dated["id"])
-        push = channel.next(timeout=30)
-        if not push or push.get("title") != "CI dated notification" or push.get("message") != "Task due.":
-            fail(f"The due date timer sent no notification: {push}")
-        admin.call({"type": f"{DOMAIN}/delete", "task_id": dated["id"]})
-        created.remove(dated["id"])
-        if (channel.next() or {}).get("message") != "clear_notification":
-            fail("Deleting a task did not clear its notification")
-        print("A date reached while running notifies from the timer.")
+        created.append(switched["id"])
+        switched = admin.call(
+            {
+                "type": f"{DOMAIN}/update",
+                "task_id": switched["id"],
+                "changes": {"recurrence": {"type": "once"}, "due_at": due_at},
+            }
+        )
+        if switched.get("notify") is not None:
+            fail(f"Leaving the triggered recurrence kept notify: {switched}")
+        print("Only triggered tasks accept notify; changing the recurrence removes it.")
 
         zone = ZoneInfo(admin.call({"type": "get_config"})["time_zone"])
         local = datetime.now(zone)

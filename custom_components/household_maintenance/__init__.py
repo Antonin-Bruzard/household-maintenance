@@ -15,7 +15,6 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized, Unkno
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
-from homeassistant.helpers.start import async_at_started
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
@@ -285,19 +284,14 @@ async def _async_process_trigger(hass: HomeAssistant, task_id: str) -> None:
         return
     trigger = task["trigger"]
     value = _trigger_value(trigger, hass.states.get(trigger["entity_id"]))
-    state, fired = model.advance_trigger(
-        trigger, task.get("trigger_state"), value, now=dt_util.now()
-    )
+    now = dt_util.now()
+    timed_out = model.cycle_timed_out(trigger, task.get("trigger_state"), now)
+    state, fired = model.advance_trigger(trigger, task.get("trigger_state"), value, now=now)
     await store.async_save_trigger_state(task_id, state)
-    previous_phase = (task.get("trigger_state") or {}).get("phase")
-    if (
-        not fired
-        and previous_phase == model.TRIGGER_PHASE_STARTED
-        and state["phase"] == model.TRIGGER_PHASE_IDLE
-    ):
+    if fired and timed_out:
         # The task id only: no title, entity or measured value.
-        _LOGGER.warning(
-            "Cycle of task %s ran longer than %s minutes without ending; it is ignored",
+        _LOGGER.info(
+            "Cycle of task %s reached %s minutes; the task is triggered",
             task_id,
             trigger["max_minutes"],
         )
@@ -717,12 +711,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     notifications = NotificationManager(hass, entry, _store(hass))
     hass.data[DOMAIN]["notifications"] = notifications
     await _async_sync_trigger_listeners(hass)
-
-    async def _async_start_notifications(_hass: HomeAssistant) -> None:
-        await notifications.async_sync()
-
-    # Waits for the mobile app notify services to be registered.
-    entry.async_on_unload(async_at_started(hass, _async_start_notifications))
     return True
 
 

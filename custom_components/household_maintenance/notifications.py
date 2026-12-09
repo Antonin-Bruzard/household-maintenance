@@ -2,8 +2,8 @@
 
 Decisions (what to send, when, with which text) are pure functions of
 ``model.py``; this module only reads Home Assistant registries, calls the
-internal ``notify.mobile_app_*`` services and keeps one timer on the next due
-date. The integration opens no network connection itself (S11).
+internal ``notify.mobile_app_*`` services. Only triggered tasks notify, when
+they are triggered. The integration opens no network connection itself (S11).
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.util import slugify
 
 from . import model
@@ -64,7 +63,6 @@ class NotificationManager:
         self._hass = hass
         self._entry = entry
         self._store = store
-        self._cancel_timer = None
         self._stopped = False
         # One batch at a time, so a clear never overtakes its notification.
         self._send_lock = asyncio.Lock()
@@ -79,7 +77,7 @@ class NotificationManager:
     def _recipients(self, task: dict[str, Any], now) -> list[str]:
         options = self._options()
         # Outside the window the notification is dropped, never deferred.
-        if not model.notification_allowed(task["due_at"], now, options):
+        if not model.in_notify_window(now, options):
             return []
         notify = task["notify"]
         devices = notify.get("devices") or options["notify_devices"]
@@ -88,16 +86,13 @@ class NotificationManager:
             home_only = options["notify_home_only"]
         return [device for device in devices if not home_only or _is_home(self._hass, device)]
 
-    async def async_sync(self, before: dict[str, dict[str, Any]] | None = None) -> None:
-        """Notify what became due, clear what no longer is, and re-arm the timer.
+    async def async_sync(self, before: dict[str, dict[str, Any]]) -> None:
+        """Notify what was just triggered and clear what is no longer due.
 
-        ``before`` is ``store.notification_snapshot()`` taken before a change;
-        without it (timer, start-up) the current tasks are used.
+        ``before`` is ``store.notification_snapshot()`` taken before the change.
         """
         if self._stopped:
             return
-        if before is None:
-            before = self._store.notification_snapshot()
         sends, clears = await self._store.async_apply_notifications(before, self._recipients)
         calls: list[tuple[str, str, dict[str, Any]]] = [
             (task_id, device_id, model.clear_payload(task_id))
@@ -116,7 +111,6 @@ class NotificationManager:
             self._entry.async_create_background_task(
                 self._hass, self._async_call(calls), "household_maintenance_notify"
             )
-        self._async_schedule()
 
     async def _async_call(self, calls: list[tuple[str, str, dict[str, Any]]]) -> None:
         async with self._send_lock:
@@ -137,29 +131,6 @@ class NotificationManager:
                     )
 
     @callback
-    def _async_schedule(self) -> None:
-        self._async_cancel_timer()
-        if self._stopped:
-            return
-        deadline = self._store.next_notification_at()
-        if deadline is None:
-            return
-
-        @callback
-        def _wake(_now: Any) -> None:
-            self._cancel_timer = None
-            self._hass.async_create_task(self.async_sync())
-
-        self._cancel_timer = async_track_point_in_time(self._hass, _wake, deadline)
-
-    @callback
-    def _async_cancel_timer(self) -> None:
-        if self._cancel_timer is not None:
-            self._cancel_timer()
-            self._cancel_timer = None
-
-    @callback
     def async_shutdown(self) -> None:
-        """Cancel the pending timer (A16)."""
+        """Stop sending once the entry is unloaded (background tasks are cancelled by HA)."""
         self._stopped = True
-        self._async_cancel_timer()

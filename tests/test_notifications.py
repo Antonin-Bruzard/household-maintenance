@@ -21,8 +21,7 @@ LATER = NOW + timedelta(days=1, minutes=1)
 def make(**fields):
     payload = {
         "title": "Descale the kettle",
-        "recurrence": {"type": "interval", "days": 30},
-        "due_at": model.iso(NOW + timedelta(days=1)),
+        "recurrence": {"type": "triggered"},
         "notify": {"enabled": True},
         **fields,
     }
@@ -42,18 +41,15 @@ def plan(before, after, now):
     return send, clear
 
 
-class TransitionTest(unittest.TestCase):
-    def test_one_notification_when_the_due_date_is_reached(self) -> None:
-        task = make()
-        self.assertEqual(plan([task], [task], NOW), ([], []))
-        self.assertEqual(model.next_notification_at([task], NOW), NOW + timedelta(days=1))
-        self.assertEqual(plan([task], [task], LATER), (["t1"], []))
-        self.assertEqual(plan([task], [task], LATER + timedelta(days=3)), ([], []))
-        self.assertIsNone(model.next_notification_at([task], LATER))
+def triggered(task, now=NOW):
+    result = model.apply_trigger(task, now=now)
+    plan([task], [result], now)
+    return result
 
+
+class TransitionTest(unittest.TestCase):
     def test_completion_clears_and_undo_does_not_notify_again(self) -> None:
-        task = make()
-        plan([task], [task], LATER)
+        task = triggered(make())
         done = model.apply_completion(task, now=LATER, user_id=None)
         self.assertEqual(plan([task], [done], LATER), ([], [("t1", ["phone1"])]))
         self.assertEqual(done["notify_state"]["sent_to"], [])
@@ -61,7 +57,7 @@ class TransitionTest(unittest.TestCase):
         self.assertEqual(plan([done], [restored], LATER), ([], []))
 
     def test_trigger_notifies_once_and_again_on_the_next_cycle(self) -> None:
-        task = make(recurrence={"type": "triggered"}, due_at=None)
+        task = make()
         first = model.apply_trigger(task, now=NOW)
         self.assertEqual(plan([task], [first], NOW), (["t1"], []))
         again = model.apply_trigger(first, now=NOW + timedelta(hours=1))
@@ -71,31 +67,28 @@ class TransitionTest(unittest.TestCase):
         second = model.apply_trigger(done, now=NOW + timedelta(hours=3))
         self.assertEqual(plan([done], [second], NOW + timedelta(hours=3)), (["t1"], []))
 
-    def test_disabled_or_absent_never_notifies(self) -> None:
+    def test_disabled_or_enabled_after_the_trigger_never_notifies(self) -> None:
         for notify in (None, {"enabled": False}):
-            task = make(notify=notify)
-            self.assertEqual(plan([task], [task], LATER), ([], []))
-            self.assertIsNone(model.next_notification_at([task], NOW))
+            quiet = make(notify=notify)
+            pending = model.apply_trigger(quiet, now=NOW)
+            self.assertEqual(plan([quiet], [pending], NOW), ([], []))
+            enabled = model.apply_changes(pending, {"notify": {"enabled": True}}, now=NOW)
+            self.assertEqual(plan([pending], [enabled], NOW), ([], []))
 
-    def test_no_transition_no_notification(self) -> None:
-        past = model.iso(NOW - timedelta(days=2))
-        created = make(due_at=past)
-        self.assertEqual(plan([], [created], NOW), ([], []))
-        quiet = make(due_at=past, notify=None)
-        enabled = model.apply_changes(quiet, {"notify": {"enabled": True}}, now=NOW)
-        self.assertEqual(plan([quiet], [enabled], NOW), ([], []))
-        moved = model.apply_changes(enabled, {"due_at": model.iso(NOW - timedelta(days=1))}, now=NOW)
-        self.assertEqual(plan([enabled], [moved], NOW), ([], []))
+    def test_dated_tasks_never_notify(self) -> None:
+        task = make(recurrence={"type": "interval", "days": 30}, notify=None,
+                    due_at=model.iso(NOW + timedelta(days=1)))
+        task["notify"] = {"enabled": True}  # even if a stored task carried it
+        self.assertEqual(plan([task], [task], LATER), ([], []))
 
-    def test_delete_and_postpone_clear(self) -> None:
-        task = make()
-        plan([task], [task], LATER)
-        self.assertEqual(plan([task], [], LATER), ([], [("t1", ["phone1"])]))
+    def test_delete_and_postpone_clear_without_notifying_again(self) -> None:
+        task = triggered(make())
+        self.assertEqual(plan([task], [], NOW), ([], [("t1", ["phone1"])]))
         later = model.apply_postpone(
-            task, now=LATER, until=model.iso(LATER + timedelta(days=2)), member_id=None, user_id=None
+            task, now=NOW, until=model.iso(NOW + timedelta(days=1)), member_id=None, user_id=None
         )
-        self.assertEqual(plan([task], [later], LATER), ([], [("t1", ["phone1"])]))
-        self.assertEqual(plan([later], [later], LATER + timedelta(days=3)), (["t1"], []))
+        self.assertEqual(plan([task], [later], NOW), ([], [("t1", ["phone1"])]))
+        self.assertEqual(plan([later], [later], LATER), ([], []))
 
 
 class WindowTest(unittest.TestCase):
@@ -115,12 +108,6 @@ class WindowTest(unittest.TestCase):
         )
         self.assertTrue(self.check("03:00", notify_window_enabled=False))
 
-    def test_a_notification_missed_outside_the_window_is_not_sent_later(self) -> None:
-        options = model.validate_notify_options({})
-        due = model.iso(NOW.replace(hour=3))
-        self.assertFalse(model.notification_allowed(due, NOW.replace(hour=10), options))
-        self.assertTrue(model.notification_allowed(model.iso(NOW), NOW, options))
-
 
 class ValidationTest(unittest.TestCase):
     def test_bounds(self) -> None:
@@ -135,10 +122,33 @@ class ValidationTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 model.validate_notify(bad)
 
+    def test_notify_is_refused_on_dated_recurrences(self) -> None:
+        for recurrence in ({"type": "once"}, {"type": "interval", "days": 3},
+                           {"type": "weekly", "weekdays": [0], "every_weeks": 1, "time": "10:00"}):
+            fields = {"recurrence": recurrence, "due_at": model.iso(LATER)}
+            with self.subTest(recurrence=recurrence["type"]):
+                for notify in ({"enabled": True}, {"enabled": False}):
+                    with self.assertRaisesRegex(ValueError, "only on triggered"):
+                        make(**fields, notify=notify)
+                task = make(**fields, notify=None)
+                with self.assertRaisesRegex(ValueError, "only on triggered"):
+                    model.apply_changes(task, {"notify": {"enabled": True}}, now=NOW)
+
+    def test_leaving_the_triggered_recurrence_drops_notify(self) -> None:
+        updated = model.apply_changes(make(), {"recurrence": {"type": "once"}}, now=NOW)
+        self.assertIsNone(updated["notify"])
+
+    def test_empty_title_is_the_task_name(self) -> None:
+        task = make(notify={"enabled": True, "title": "  ", "message": ""})
+        payload = model.notification_payload(
+            task, model.validate_notify_options({}), language="en", icon="mdi:broom"
+        )
+        self.assertEqual((payload["title"], payload["message"]), ("Descale the kettle", "Task due."))
+
     def test_unknown_device_refused_unless_already_chosen(self) -> None:
         with self.assertRaises(ValueError):
             model.build_task(
-                {"title": "x", "recurrence": {"type": "once"}, "notify": {"enabled": True, "devices": ["gone"]}},
+                {"title": "x", "recurrence": {"type": "triggered"}, "notify": {"enabled": True, "devices": ["gone"]}},
                 task_id="t1", now=NOW, device_ids=set(),
             )
         task = make(notify={"enabled": True, "devices": ["gone"]})
@@ -184,7 +194,6 @@ class MigrationTest(unittest.TestCase):
     def test_v6_to_v7(self) -> None:
         old = make()
         del old["notify"], old["notify_state"]
-        old["recurrence"], old["due_at"] = {"type": "triggered"}, None
         old["trigger"] = {
             "type": "cycle_end", "entity_id": "sensor.p", "start_above_w": 10,
             "start_for_min": 1, "end_below_w": 3, "end_for_min": 5,

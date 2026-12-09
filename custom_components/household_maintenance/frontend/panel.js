@@ -185,10 +185,10 @@ const I18N = {
     "trigger.endCount": "Passages sous le seuil avant la fin",
     "trigger.endCountHint": "1 à 10. Mettre 2 si la machine passe sous le seuil pendant le séchage.",
     "trigger.maxMinutes": "Durée maximale du cycle (min)",
-    "trigger.maxMinutesHint": "0 à 1440, 0 = sans limite. Au-delà, le cycle est ignoré.",
+    "trigger.maxMinutesHint": "0 à 1440, 0 = sans limite. Durée max : au-delà, la tâche est déclenchée même sans fin de cycle détectée.",
     "trigger.passes": "Passage {count}/{total}",
     "notify.title": "Notification",
-    "notify.enabled": "Notifier quand la tâche devient à faire",
+    "notify.enabled": "Notifier quand la tâche est déclenchée",
     "notify.devices": "Téléphones",
     "notify.devicesHint": "Aucun coché : les téléphones des réglages de l'intégration.",
     "notify.noDevices": "Aucun téléphone avec l'application Home Assistant.",
@@ -529,10 +529,10 @@ const I18N = {
     "trigger.endCount": "Passes below the threshold before the end",
     "trigger.endCountHint": "1 to 10. Use 2 if the machine drops below the threshold while drying.",
     "trigger.maxMinutes": "Longest cycle (min)",
-    "trigger.maxMinutesHint": "0 to 1440, 0 = no limit. A longer cycle is ignored.",
+    "trigger.maxMinutesHint": "0 to 1440, 0 = no limit. Longest duration: beyond it the task is triggered even if no end of cycle was detected.",
     "trigger.passes": "Pass {count}/{total}",
     "notify.title": "Notification",
-    "notify.enabled": "Notify when the task becomes due",
+    "notify.enabled": "Notify when the task is triggered",
     "notify.devices": "Phones",
     "notify.devicesHint": "None ticked: the phones set in the integration options.",
     "notify.noDevices": "No phone with the Home Assistant app.",
@@ -2759,6 +2759,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       dueField.hidden = type === "triggered" || isWeekly;
       triggeredHint.hidden = type !== "triggered";
       trigger.section.hidden = type !== "triggered";
+      notify.section.hidden = type !== "triggered";
       due.required = type === "interval";
       dueHint.textContent = type === "interval" ? this._t("form.dueRequired") : this._t("form.dueOptional");
     };
@@ -2889,7 +2890,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       effort: f.effort.value,
       concrete_risk: f.risk.checked,
       icon: iconValue || null,
-      notify: f.notify ? f.notify.getNotify() : null,
+      notify: type === "triggered" && f.notify ? f.notify.getNotify() : null,
     };
     if (f.users) values.assignees = f.userBoxes.filter(({ box }) => box.checked).map(({ user }) => user.id);
     return { values, dueAt, dueInput: f.due.value };

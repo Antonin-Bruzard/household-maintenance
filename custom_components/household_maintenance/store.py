@@ -5,7 +5,6 @@ import asyncio
 import secrets
 from collections.abc import Collection
 from copy import deepcopy
-from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -393,9 +392,6 @@ class MaintenanceStore:
         """
         keys = ("id", "recurrence", "due_at", "done_at", "notify", "notify_state")
         return {task["id"]: {key: task.get(key) for key in keys} for task in self._data["tasks"]}
-
-    def next_notification_at(self) -> datetime | None:
-        return model.next_notification_at(self._data["tasks"], dt_util.now())
 
     async def async_apply_notifications(
         self, before: dict[str, dict[str, Any]], recipients

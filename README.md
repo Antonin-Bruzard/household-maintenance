@@ -419,7 +419,7 @@ In both cases `template_revision_seen` becomes R, so the same proposal is offere
 
 ## Notifications
 
-A task with notifications enabled sends one notification to Home Assistant companion app phones when it **becomes due**, whatever its recurrence, including through a `cycle_end` trigger or the `trigger` action. Nothing is sent for any task until you enable it.
+**Only `triggered` tasks notify.** A task with notifications enabled sends one notification to Home Assistant companion app phones when it is **triggered**: by its `state` or `cycle_end` trigger, the `trigger` action or the `trigger` command. Dated recurrences (`interval`, `weekly`, `once`) never notify. Nothing is sent for any task until you enable it.
 
 ### Defaults for the whole integration
 
@@ -440,16 +440,17 @@ In the **Notification** section of the task form, or the `notify` field of `crea
 {"enabled": true, "devices": null, "title": null, "message": null, "channel": null, "home_only": null}
 ```
 
-Only `enabled` is required. A null value inherits the default: the recipient devices, the task title, `Task due.` (`Tâche à faire.` when Home Assistant is in French), the channel and the presence filter. `title` is at most 100 characters, `message` at most 500. Both are **plain text**: Jinja is never evaluated. Companion app commands (`clear_notification`, `command_…`, `tts`…) are refused as messages.
+Only `enabled` is required. A null or empty value inherits the default: the recipient devices, **an empty title is the task name**, an empty message is `Task due.` (`Tâche à faire.` when Home Assistant is in French), then the channel and the presence filter of the options. `title` is at most 100 characters, `message` at most 500. Both are **plain text**: Jinja is never evaluated. Companion app commands (`clear_notification`, `command_…`, `tts`…) are refused as messages.
+
+`notify` is refused (`invalid_task`: `notify is allowed only on triggered tasks`) on any other recurrence. **Changing a triggered task to a dated recurrence removes its `notify` settings.**
 
 ### Behaviour
 
-- **The due instant is `due_at`.** For a dated task the notification leaves at that date and time, not at midnight of the due day. A weekly task defaults to 08:00, before the default window: set its time inside the window, or widen the window.
-- **Outside the time window the notification is dropped**, never sent later. Both the due time and the sending time must be inside it. The task stays due.
-- **Once per due date.** Undoing a completion does not notify again.
-- A task created already due, or already overdue when you enable its notification or edit its date, does not notify.
-- A due date reached while Home Assistant was stopped notifies at start-up, if the window allows it.
-- **Completing, postponing, deleting or moving the date of a task clears the notification** on the phones that received it (tag `household_maintenance_<task_id>`). The notification is sticky and uses the task icon.
+- **Outside the time window the notification is dropped**, never sent later. The task stays due.
+- **Once per trigger.** Triggering a pending task again, or undoing a completion, does not notify again.
+- Enabling the notification on a task that is already pending does not notify; the next trigger does.
+- A postponed task is not notified again when the new date arrives.
+- **Completing, postponing or deleting a task clears the notification** on the phones that received it (tag `household_maintenance_<task_id>`). The notification is sticky and uses the task icon.
 - A notify service that fails (removed phone…) is logged as a warning and never blocks the change.
 
 ## Automations
@@ -477,7 +478,7 @@ A `triggered` task can be linked directly to a Home Assistant entity in the task
 | Setting | Range | Default | Effect |
 |---|---|---|---|
 | `end_count` | 1–10 | 1 | The task fires on the N-th pass below `end_below_w` held for `end_for_min`. A new pass counts only after the power went back to `end_below_w` or above. |
-| `max_minutes` | 0–1440 | 0 (off) | A cycle running longer is abandoned **without** firing the task, with a warning in the log. Time spent `unavailable` does not count. |
+| `max_minutes` | 0–1440 | 0 (off) | When a cycle reaches this duration **the task is triggered anyway**, even without a detected end, and the cycle goes back to idle (logged at info level). A machine still above `start_above_w` afterwards can start a new cycle. Time spent `unavailable` does not count. |
 
 `trigger_state.end_passes` is the number of passes counted in the running cycle. Example: a dishwasher with an automatic door has a long 3–4 W drying phase before a last peak when the door opens. With `start_above_w: 30`, `start_for_min: 1`, `end_below_w: 10`, `end_for_min: 5`, `end_count: 2`, the task fires 5 minutes after the door peak instead of at the start of drying.
 
@@ -546,7 +547,7 @@ bash verify.sh
 - `tests/test_catalog.py` tests the catalog loader in `catalog.py` against the fixtures in `tests/fixtures/catalog/`: every schema rule, fr/en consistency, `ids.lock`, language choice, and the empty catalog when the files are absent or invalid;
 - `tests/test_catalog_files.py` validates the shipped `catalog/*.json` files when they exist and checks that every id of `ids.lock` is present in both languages.
 
-`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that runs `scripts/verify_ha_runtime.py` against a matrix of two disposable Home Assistant Core containers — the minimum supported version `2024.12.0` and the production version `2026.11.3`, both with exact image tags — seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration. The script checks the v1 → v7 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, the notifications through a disposable companion app (plain text, one per due date, timer, clearing, time window), the two-pass `cycle_end` trigger, and finally the migration of seeded version 2 and 3 stores.
+`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that runs `scripts/verify_ha_runtime.py` against a matrix of two disposable Home Assistant Core containers — the minimum supported version `2024.12.0` and the production version `2026.11.3`, both with exact image tags — seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration. The script checks the v1 → v7 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, the notifications through a disposable companion app (plain text, one per trigger, clearing, time window, triggered tasks only), the two-pass `cycle_end` trigger, and finally the migration of seeded version 2 and 3 stores.
 
 For a disposable Home Assistant development instance, copy the repository's `custom_components/household_maintenance` directory into that instance's `config/custom_components/`, start Home Assistant, add the integration through Settings, create a task in the panel, restart the disposable instance, and confirm the task remains. Do not test against a production Home Assistant instance.
 

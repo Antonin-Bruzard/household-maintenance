@@ -583,8 +583,8 @@ def advance_trigger(
     A ``cycle_end`` cycle ends on the ``end_count``-th pass below
     ``end_below_w`` held ``end_for_min`` minutes; a pass counts only after the
     power went back to ``end_below_w`` or more since the previous one. A cycle
-    running ``max_minutes`` or longer goes back to idle without firing: the
-    caller sees a phase going from started to idle with ``fired`` false.
+    running ``max_minutes`` or longer fires even without a detected end, then
+    goes back to idle.
     """
     _require_aware(now)
     previous = deepcopy(state) if isinstance(state, dict) else default_trigger_state()
@@ -665,11 +665,26 @@ def advance_trigger(
     limit = _cycle_limit(trigger, result)
     if limit is not None and now >= limit:
         _reset_cycle(result)
+        result["last_fired_at"] = iso(now)
+        fired = True
     return result, fired
 
 
+def cycle_timed_out(trigger: dict[str, Any], state: Any, now: datetime) -> bool:
+    """Whether the cycle of ``state`` (before advancing) has reached ``max_minutes``."""
+    if trigger["type"] != TRIGGER_TYPE_CYCLE_END or not isinstance(state, dict):
+        return False
+    limit = _cycle_limit(trigger, state)
+    if limit is None:
+        return False
+    paused_since = _parse_state_timestamp(state.get("paused_since"))
+    if state.get("unavailable") and paused_since is not None:
+        limit += now - paused_since
+    return now >= limit
+
+
 def _cycle_limit(trigger: dict[str, Any], state: dict[str, Any]) -> datetime | None:
-    """When the running cycle is abandoned, or ``None`` without a limit."""
+    """When the running cycle reaches ``max_minutes``, or ``None`` without a limit."""
     minutes = trigger.get("max_minutes", DEFAULT_MAX_MINUTES)
     if not minutes or state.get("phase") != TRIGGER_PHASE_STARTED:
         return None
@@ -916,6 +931,11 @@ def _normalise_fields(
     )
 
     kind = result["recurrence"]["type"]
+    if result["notify"] is not None and kind != RECURRENCE_TRIGGERED:
+        if "notify" in provided:
+            raise ValueError("notify is allowed only on triggered tasks")
+        # A task leaving the triggered recurrence loses its notification.
+        result["notify"] = None
     if result["trigger"] is not None and kind != RECURRENCE_TRIGGERED:
         raise ValueError("trigger is allowed only on triggered tasks")
     if kind == RECURRENCE_INTERVAL and result["due_at"] is None:
@@ -1927,23 +1947,17 @@ def in_notify_window(moment: datetime, options: Mapping[str, Any]) -> bool:
     return current >= start or current < end
 
 
-def notification_allowed(due_at: str, now: datetime, options: Mapping[str, Any]) -> bool:
-    """Both the due time and the sending time must be inside the window.
-
-    Checking the due time too means a notification missed outside the window
-    (Home Assistant was stopped) is never sent later.
-    """
-    due = parse_datetime(due_at).astimezone(now.tzinfo)
-    return in_notify_window(due, options) and in_notify_window(now, options)
-
-
 def default_notify_state() -> dict[str, Any]:
     """``due_at``: the due date already handled; ``sent_to``: phones to clear."""
     return {"due_at": None, "sent_to": []}
 
 
 def notify_enabled(task: Mapping[str, Any]) -> bool:
-    return bool((task.get("notify") or {}).get("enabled"))
+    """Only triggered tasks notify."""
+    return (
+        task["recurrence"]["type"] == RECURRENCE_TRIGGERED
+        and bool((task.get("notify") or {}).get("enabled"))
+    )
 
 
 def due_reached(task: Mapping[str, Any], now: datetime) -> bool:
@@ -1958,14 +1972,13 @@ def plan_notifications(
 ) -> tuple[dict[str, dict[str, Any]], list[str], list[tuple[str, list[str]]]]:
     """Decide what to notify after a change; return ``(states, send, clear)``.
 
-    ``before`` maps task ids to the tasks as they were before the change (the
-    current tasks themselves for a timer or a start-up). ``states`` holds the
-    ``notify_state`` to store, ``send`` the task ids that just became due and
-    ``clear`` the ``(task_id, device_ids)`` notifications to remove.
+    ``before`` maps task ids to the tasks as they were before the change.
+    ``states`` holds the ``notify_state`` to store, ``send`` the task ids that
+    were just triggered and ``clear`` the ``(task_id, device_ids)``
+    notifications to remove.
 
-    A task is notified once per due date. A task created already due, or that
-    was already due when its date was edited or its notification enabled, is
-    marked as handled without a notification.
+    Only a triggered task going from dormant (no due date) to due notifies,
+    once per due date. Nothing is sent when a date is simply reached.
     """
     _require_aware(now)
     states: dict[str, dict[str, Any]] = {}
@@ -1981,33 +1994,21 @@ def plan_notifications(
                 clear.append((task_id, list(state["sent_to"])))
                 states[task_id] = {**state, "sent_to": []}
             continue
-        if not notify_enabled(task) or state["due_at"] == task["due_at"]:
+        old = before.get(task_id)
+        if (
+            old is None
+            or old.get("due_at") is not None
+            or state["due_at"] == task["due_at"]
+            or not notify_enabled(task)
+        ):
             continue
         states[task_id] = {"due_at": task["due_at"], "sent_to": list(state["sent_to"])}
-        old = before.get(task_id)
-        silent = old is None or (
-            due_reached(old, now) and (old.get("due_at") != task["due_at"] or not notify_enabled(old))
-        )
-        if not silent:
-            send.append(task_id)
+        send.append(task_id)
     for task_id, old in before.items():
         sent_to = (old.get("notify_state") or {}).get("sent_to")
         if task_id not in seen and sent_to:
             clear.append((task_id, list(sent_to)))
     return states, send, clear
-
-
-def next_notification_at(tasks: Iterable[Mapping[str, Any]], now: datetime) -> datetime | None:
-    """The next future due date that must raise a notification."""
-    upcoming = [
-        parse_datetime(task["due_at"])
-        for task in tasks
-        if notify_enabled(task)
-        and task.get("due_at") is not None
-        and not task.get("done_at")
-        and parse_datetime(task["due_at"]) > now
-    ]
-    return min(upcoming, default=None)
 
 
 def plain_text(value: str) -> str:

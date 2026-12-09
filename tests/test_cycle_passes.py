@@ -119,11 +119,19 @@ class PassTest(unittest.TestCase):
 
 
 class MaxDurationTest(unittest.TestCase):
-    def test_a_too_long_cycle_returns_to_idle_without_firing(self) -> None:
+    def test_a_timeout_fires_exactly_once_and_returns_to_idle(self) -> None:
         config = trigger(end_count=2, max_minutes=30)
-        fired, state = replay(config, [(0, 50), (5, 4), (20, 50)], 100)
-        self.assertEqual(fired, [])
+        fired, state = replay(config, [(0, 50), (5, 4), (20, 50), (40, 4)], 200)
+        self.assertEqual(fired, [31], "started at minute 1, limit 30 minutes later")
         self.assertEqual((state["phase"], state["end_passes"], state["since"]), ("idle", 0, None))
+
+    def test_timeout_is_told_apart_from_a_normal_end(self) -> None:
+        config = trigger(max_minutes=30)
+        state = {**model.default_trigger_state(), "phase": "started", "max_since": model.iso(at(0))}
+        self.assertFalse(model.cycle_timed_out(config, state, at(29)))
+        self.assertTrue(model.cycle_timed_out(config, state, at(30)))
+        paused = {**state, "unavailable": True, "paused_since": model.iso(at(10))}
+        self.assertFalse(model.cycle_timed_out(config, paused, at(100)))
 
     def test_a_pass_completing_at_the_limit_still_fires(self) -> None:
         # Started at minute 1; the end is held at minute 31, the limit too.
