@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.7.1] - 2026-12-12
+
+### Correctifs
+- **Enchaîner les actions pendant la minute d'annulation.** Le rafraîchissement du bandeau « Annuler (N s) » ne reconstruit plus la carte ni le panneau : les fenêtres « Fait » et « Reporter » restent ouvertes, donc une autre tâche peut être validée ou reportée sans attendre la fin du compte à rebours.
+- Plusieurs annulations simultanées restent affichées et chacune peut être annulée indépendamment.
+
 ## [1.7.0] - 2026-12-09
 
 ### Features

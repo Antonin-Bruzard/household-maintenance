@@ -1595,7 +1595,6 @@ class HouseholdMaintenancePanel extends HTMLElement {
     if (!this._undoTokens.size) this._stopUndoTicker();
     if (this.isConnected) {
       this._renderUndoBanner();
-      this._renderList();
     }
   }
 
