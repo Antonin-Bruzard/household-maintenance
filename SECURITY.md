@@ -8,7 +8,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 
 ## Secrets
 
-- **S1** : aucun secret (clé, token, mot de passe, certificat privé) dans le code, les tests, les fixtures, la config versionnée ou l'historique de la branche. Les secrets viennent de l'environnement ou d'un gestionnaire de secrets. Jetons en usage : `release.yml` utilise `github.token` explicitement (`.github/workflows/release.yml:19`) ; `actions/checkout@v4` utilise aussi par défaut le `GITHUB_TOKEN` du workflow et le garde dans la configuration Git du runner (`persist-credentials`, défaut `true`), dans chaque job de `validate.yml` (`.github/workflows/validate.yml:10`, `:21`, `:26`, `:34`) ; `scripts/verify_ha_runtime.py` crée à l'exécution des jetons Home Assistant pour le conteneur jetable de CI (`scripts/verify_ha_runtime.py:251-262`, `:449-455`), sans les afficher. Aucun de ces jetons n'est versionné.
+- **S1** : aucun secret (clé, token, mot de passe, certificat privé) dans le code, les tests, les fixtures, la config versionnée ou l'historique de la branche. Les secrets viennent de l'environnement ou d'un gestionnaire de secrets. Jetons en usage : le pipeline local de release utilise un jeton GitHub pour créer le tag et la release ; `scripts/verify_ha_runtime.py` crée à l'exécution des jetons Home Assistant pour le conteneur jetable des contrôles (`scripts/verify_ha_runtime.py:251-262`, `:449-455`), sans les afficher. Aucun de ces jetons n'est versionné, et les contrôles de validation ne reçoivent aucun jeton d'écriture.
 
 ## Entrées
 
@@ -17,7 +17,7 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 ## Injections
 
 - **S3** : SQL : requêtes paramétrées ; aucune concaténation de données externes. (Le projet n'a pas de SQL : `N-A` tant que cela reste vrai.)
-- **S4** : shell : aucune donnée externe interprétée par un shell (arguments en liste, pas de `eval`, variables entre guillemets). S'applique à `scripts/`, `verify.sh` et `.github/workflows/`.
+- **S4** : shell : aucune donnée externe interprétée par un shell (arguments en liste, pas de `eval`, variables entre guillemets). S'applique à `scripts/`, `verify.sh` et au pipeline local.
 - **S5** : XSS : toute donnée affichée est échappée selon son contexte ; aucun HTML brut non assaini.
 
 ## Authentification et autorisations
@@ -101,9 +101,9 @@ Contexte : intégration Home Assistant locale, distribuée par HACS depuis un d�
 
 ### CI, scripts et livraison
 
-- **S24** : les identifiants de `scripts/verify_ha_runtime.py` sont jetables, servent uniquement au conteneur HA de CI lancé pour le job, et ne sont réutilisés nulle part. Aucun test ne vise une instance Home Assistant de production. (Source : `scripts/verify_ha_runtime.py:37-38`, README « Do not test against a production Home Assistant instance ».)
-- **S25** : chaque workflow déclare en tête un bloc `permissions` qui ne donne au plus que `contents: read` : `validate.yml` déclare `permissions: contents: read` ; `release.yml` garde `permissions: {}`, plus strict. Un job n'élargit ses droits qu'au besoin, au niveau du job ; seul le job `release` de `release.yml` a `contents: write`. (Décision du 2026-12-01 ; `.github/workflows/release.yml:7-14` déjà conforme, `validate.yml` sans bloc `permissions` aujourd'hui.)
-- **S26** : toutes les actions GitHub (officielles et tierces) sont épinglées par SHA de commit complet, avec le tag en commentaire (`uses: owner/action@<sha> # v4.2.2`). Les mises à jour passent par Dependabot (écosystème `github-actions` dans `.github/dependabot.yml`). (Décision du 2026-12-01.)
-- **S27** : les scripts (`scripts/*.py`, `verify.sh`, workflows) passent les arguments en liste à `subprocess` et ne construisent pas de commande shell avec une donnée externe. (Source : `scripts/verify_ha_runtime.py:423-424`, `scripts/bump_version.py:48`. (Décision du 2026-12-01.))
+- **S24** : les identifiants de `scripts/verify_ha_runtime.py` sont jetables, servent uniquement au conteneur HA jetable lancé par les contrôles, et ne sont réutilisés nulle part. Aucun test ne vise une instance Home Assistant de production. (Source : `scripts/verify_ha_runtime.py:37-38`, README « Do not test against a production Home Assistant instance ».)
+- **S25** : les contrôles s'exécutent avec des droits minimaux. Les contrôles de validation (contrat local, Hassfest, HACS, runtime HA) n'écrivent rien sur GitHub ; seule l'étape de release du pipeline local dispose d'un droit d'écriture (`contents: write`) pour créer le tag et la release. (Décision du 2026-12-01, révisée le 2026-12-11 pour les pipelines locales.)
+- **S26** : le pipeline local n'exécute aucune action GitHub tierce ; les outils qu'il installe ou exécute sont épinglés par version exacte ou digest (S31). (Décision du 2026-12-01, révisée le 2026-12-11 pour les pipelines locales.)
+- **S27** : les scripts (`scripts/*.py`, `verify.sh`, pipeline local) passent les arguments en liste à `subprocess` et ne construisent pas de commande shell avec une donnée externe. (Source : `scripts/verify_ha_runtime.py:423-424`, `scripts/bump_version.py:48`. (Décision du 2026-12-01.))
 - **S28** : seul `custom_components/household_maintenance/` est livré par HACS ; `prototype/` et `demo.py` n'y sont pas copiés, et `demo.py` n'écoute que sur `127.0.0.1`. (Source : README « Development and verification », `prototype/household_maintenance/local_demo.py:24`.)
-- **S31** : les outils installés en CI ont une version fixée (`pip install <paquet>==<version>`, image Docker par `@sha256:`). (Décision du 2026-12-01.) Portée : S31 vise les paquets installés et les images ; elle ne couvre pas les versions d'interpréteur réglées par `setup-python` / `setup-node` (`python-version: '3.13'`, `node-version: '22'`, `.github/workflows/validate.yml:13`, `:16`, `:37`). Les fixer au patch demanderait une décision séparée.
+- **S31** : les outils installés par les contrôles et le pipeline local ont une version fixée : paquets Python par `pip install <paquet>==<version>`, images Docker par `@sha256:`, et versions d'interpréteur fixées (Python 3.13, Node 22.13.0). (Décision du 2026-12-01, révisée le 2026-12-11 pour les pipelines locales.)
