@@ -710,14 +710,15 @@ class HouseholdMaintenanceCard extends HTMLElement {
   _startUndo(taskId, token, title, kind) {
     this._undoTokens.set(taskId, { token, deadline: Date.now() + UNDO_TTL_MS, title, kind });
     if (!this._undoTicker) this._undoTicker = setInterval(() => this._tickUndo(), 1000);
-    this._render();
+    if (this._undoBanner) this._renderUndoBanner();
+    else this._render();
   }
 
   _tickUndo() {
     const now = Date.now();
     for (const [taskId, entry] of this._undoTokens) if (now >= entry.deadline) this._undoTokens.delete(taskId);
     if (!this._undoTokens.size) this._stopUndoTicker();
-    if (this.isConnected) this._render();
+    if (this.isConnected) this._renderUndoBanner();
   }
 
   _stopUndoTicker() {
@@ -743,10 +744,11 @@ class HouseholdMaintenanceCard extends HTMLElement {
     } catch (err) {
       this._setNotice(this._t("card.undoFailed"), true);
     }
-    this._render();
+    this._renderUndoBanner();
   }
 
-  _undoBannerNode() {
+  _renderUndoBanner() {
+    if (!this._undoBanner) return;
     const entries = [];
     for (const [taskId, entry] of this._undoTokens) {
       const kind = entry.kind === "postponed" ? "postponed" : "done";
@@ -767,8 +769,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
         ),
       );
     }
-    if (!entries.length) return null;
-    return h("div", { class: "undo-banner", role: "status", "aria-live": "polite" }, entries);
+    this._undoBanner.replaceChildren(...entries);
   }
 
   _subscribe() {
@@ -1119,7 +1120,8 @@ class HouseholdMaintenanceCard extends HTMLElement {
 
     this._notice = h("p", { class: "notice", role: "status", "aria-live": "polite" });
     this._renderNotice();
-    const undoBanner = this._undoBannerNode();
+    this._undoBanner = h("div", { class: "undo-banner", role: "status", "aria-live": "polite" });
+    this._renderUndoBanner();
 
     const count = this._loaded && !this._error && tasks.length
       ? h("span", { class: "count", text: this._t("card.count", { n: formatNumber(this._hass, tasks.length) }) })
@@ -1135,7 +1137,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
         header,
         body,
         this._notice,
-        undoBanner,
+        this._undoBanner,
         h(
           "div",
           { class: "footer" },
