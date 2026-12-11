@@ -5,7 +5,7 @@ Usage:
   verify_ha_runtime.py --seed-v1-store   # before the container starts
   verify_ha_runtime.py                   # once the container is running
 
-The workflow starts an isolated container with this repository copied to
+The check starts an isolated container with this repository copied to
 /config/custom_components. ``--seed-v1-store`` first writes a non-empty
 version 1 task store so the run proves the v1 -> v5 Store migration. It also
 writes two throwaway automations that call the ``household_maintenance``

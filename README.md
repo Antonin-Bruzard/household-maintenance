@@ -1,7 +1,5 @@
 # Household Maintenance
 
-[![HACS validation](https://github.com/Antonin-Bruzard/household-maintenance/actions/workflows/validate.yml/badge.svg)](https://github.com/Antonin-Bruzard/household-maintenance/actions/workflows/validate.yml)
-
 Local-first Home Assistant custom integration for every household task: periodic maintenance (smoke detectors, filters, gutters) and everyday chores alike. It stores only task metadata in Home Assistant's local `.storage`, exposes domain WebSocket commands, and provides a management panel plus a Lovelace summary card. No cloud service, analytics, equipment control, credential, or token is used.
 
 ![Household Maintenance logo](assets/logo.svg)
@@ -547,7 +545,7 @@ bash verify.sh
 - `tests/test_catalog.py` tests the catalog loader in `catalog.py` against the fixtures in `tests/fixtures/catalog/`: every schema rule, fr/en consistency, `ids.lock`, language choice, and the empty catalog when the files are absent or invalid;
 - `tests/test_catalog_files.py` validates the shipped `catalog/*.json` files when they exist and checks that every id of `ids.lock` is present in both languages.
 
-`.github/workflows/validate.yml` also runs Hassfest and HACS validation, and a `home-assistant-runtime` job that runs `scripts/verify_ha_runtime.py` against a matrix of two disposable Home Assistant Core containers — the minimum supported version `2024.12.0` and the production version `2026.11.3`, both with exact image tags — seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration. The script checks the v1 → v7 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, the notifications through a disposable companion app (plain text, one per trigger, clearing, time window, triggered tasks only), the two-pass `cycle_end` trigger, and finally the migration of seeded version 2 and 3 stores.
+The checks run on the maintainer's own machine and are reported as `ci/*` commit statuses: Hassfest, a local HACS compatibility check that is a partial equivalent of the official HACS Action (structure and metadata checks), and a `home-assistant-runtime` check that runs `scripts/verify_ha_runtime.py` against a matrix of two disposable Home Assistant Core containers — the minimum supported version `2024.12.0` and the production version `2026.11.3`, both with exact image tags — seeded with a version 1 store and with the fixture catalog copied into the CI copy of the integration. The script checks the v1 → v7 migration, the WebSocket contract, the administrator/member permission split with a local non-admin user, the catalog for both users, grouped activation (default due dates, declared completions, all-or-nothing validation, a single event), `last_done_at` on update, the `trigger` and `complete` actions (through `call_service` and through seeded event-driven automations), the due sensor, that tasks, history and catalog links survive a restart, the notifications through a disposable companion app (plain text, one per trigger, clearing, time window, triggered tasks only), the two-pass `cycle_end` trigger, and finally the migration of seeded version 2 and 3 stores.
 
 For a disposable Home Assistant development instance, copy the repository's `custom_components/household_maintenance` directory into that instance's `config/custom_components/`, start Home Assistant, add the integration through Settings, create a task in the panel, restart the disposable instance, and confirm the task remains. Do not test against a production Home Assistant instance.
 
@@ -563,7 +561,7 @@ To publish a release:
 
 1. From a clean Git working tree with the release tags fetched, run `python3 scripts/bump_version.py patch` (or use `minor`, `major`, or an explicit `X.Y.Z`). Add `--dry-run` to preview the version and changelog entry.
 2. Review the generated entry in [CHANGELOG.md](CHANGELOG.md), commit it with the manifest change, and open a PR targeting `main`.
-3. Merge the PR after the required checks pass. GitHub Actions creates the `vX.Y.Z` tag and [GitHub release](https://github.com/Antonin-Bruzard/household-maintenance/releases) on the merged commit, using that version's changelog entry as the release notes.
+3. Merge the PR after the required checks pass. The release pipeline then creates the `vX.Y.Z` tag and [GitHub release](https://github.com/Antonin-Bruzard/household-maintenance/releases) on the merged commit, using that version's changelog entry as the release notes. The checks run on the maintainer's own machine and are reported as `ci/*` commit statuses.
 
 HACS detects the published GitHub releases for this custom repository and offers available updates. Install the update from HACS and restart Home Assistant.
 
