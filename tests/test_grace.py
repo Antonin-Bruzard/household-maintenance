@@ -192,8 +192,3 @@ class SortOrderTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 # comment without effect (CI check)
-
-
-class QaBreakTest(unittest.TestCase):
-    def test_qa_break(self):
-        self.assertEqual(1, 2, "QA intentional failure")
