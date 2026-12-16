@@ -7,7 +7,7 @@ Usage:
 
 The check starts an isolated container with this repository copied to
 /config/custom_components. ``--seed-v1-store`` first writes a non-empty
-version 1 task store so the run proves the v1 -> v5 Store migration. It also
+version 1 task store so the run proves the v1 -> v8 Store migration. It also
 writes two throwaway automations that call the ``household_maintenance``
 actions when a CI event fires, so the run proves the user-less automation
 path of the actions, and copies the small test task catalog of
@@ -32,7 +32,7 @@ and the non-admin member (languages, retired flag, no ``sources``, the
 invalid item creates nothing, that non-admin users cannot activate, the
 ``last_done_at`` change of ``update``, and that catalog-linked tasks survive a
 restart. Finally it writes a version 2 store into the running container,
-restarts it and checks the v2 -> v5 migration.
+restarts it and checks the v2 -> v8 migration.
 
 It also opens the integration options flow and customises the sidebar panel
 name and icon, checks that the panel changes without a restart, refuses an
@@ -76,7 +76,7 @@ DOMAIN = "household_maintenance"
 PANEL_PATH = "household-maintenance"
 SIDEBAR_TITLE = "Tâches maison"
 SIDEBAR_ICON = "mdi:hammer"
-STORAGE_VERSION = 7
+STORAGE_VERSION = 8
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_VERSION = json.loads(
     (REPO_ROOT / "custom_components" / DOMAIN / "manifest.json").read_text(encoding="utf-8")
@@ -182,7 +182,7 @@ V1_STORE = {
 
 
 # A non-empty store as written by the version 2 integration (1.0.x), loaded
-# to prove the v2 -> v5 migration.
+# to prove the v2 -> v8 migration.
 V2_STORE = {
     "version": 2,
     "minor_version": 1,
@@ -211,7 +211,7 @@ V2_STORE = {
 }
 
 # A non-empty store as written by the version 3 integration (with catalog
-# links and declared history), loaded last to prove the v3 -> v5 migration.
+# links and declared history), loaded last to prove the v3 -> v8 migration.
 V3_STORE = {
     "version": 3,
     "minor_version": 1,
@@ -646,6 +646,8 @@ def assert_v1_migration(admin: HomeAssistantWebSocket) -> None:
                 fail(f"Migrated task still has v1 field {legacy}: {task}")
         if task.get("effort") != "medium" or task.get("assignees") != [] or task.get("area_id") is not None:
             fail(f"Migrated task lacks v2 defaults: {task}")
+        if task.get("tags") != []:
+            fail(f"Migrated task lacks the v8 empty tags list: {task}")
     if smoke.get("recurrence") != {"type": "interval", "days": 180} or smoke.get("concrete_risk") is not True:
         fail(f"Critical v1 task was not migrated to an at-risk interval task: {smoke}")
     if smoke.get("history") != [
@@ -667,6 +669,8 @@ def assert_v1_migration(admin: HomeAssistantWebSocket) -> None:
         fail("Store file still contains priority after migration")
     if any("template_id" not in task for task in stored_tasks):
         fail("Store file lacks template_id after migration")
+    if any(task.get("tags") != [] for task in stored_tasks):
+        fail("Store file lacks the empty tags list after migration")
     print(f"Version 1 store was migrated to version {STORAGE_VERSION} on load.")
 
 
@@ -1242,7 +1246,7 @@ def write_store_in_container(payload: dict[str, Any]) -> None:
 
 
 def assert_v2_migration(token: str) -> None:
-    """Load a version 2 store after a restart and check the v2 -> v5 migration."""
+    """Load a version 2 store after a restart and check the v2 -> v8 migration."""
     write_store_in_container(V2_STORE)
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
     wait_for_home_assistant(token)
@@ -1261,20 +1265,24 @@ def assert_v2_migration(token: str) -> None:
             fail(f"v2 history entries were not migrated with declared false: {boiler}")
         if boiler.get("recurrence") != {"type": "interval", "days": 365} or boiler.get("concrete_risk") is not True:
             fail(f"v2 task fields changed during migration: {boiler}")
+        if boiler.get("tags") != []:
+            fail(f"v2 task lacks the v8 empty tags list: {boiler}")
         stored = read_store_file()
         if stored.get("version") != STORAGE_VERSION:
             fail(f"Store file was not rewritten as version {STORAGE_VERSION}: version={stored.get('version')}")
         if stored.get("data", {}).get("tasks", [{}])[0].get("history", [{}])[0].get("declared") is not False:
             fail(f"Stored v3 history lacks declared: {stored}")
+        if stored.get("data", {}).get("tasks", [{}])[0].get("tags") != []:
+            fail(f"Stored v2 task lacks the v8 empty tags list: {stored}")
         if len(ws.call({"type": f"{DOMAIN}/catalog"}).get("templates", [])) != len(TEST_CATALOG_IDS):
-            fail("Catalog is not loaded after the v2 -> v5 restart")
+            fail("Catalog is not loaded after the v2 -> v8 restart")
     finally:
         ws.close()
     print(f"Version 2 store was migrated to version {STORAGE_VERSION} on load.")
 
 
 def assert_v3_migration(token: str) -> None:
-    """Load a version 3 store after a restart and check the v3 -> v5 migration."""
+    """Load a version 3 store after a restart and check the v3 -> v8 migration."""
     write_store_in_container(V3_STORE)
     subprocess.run(["docker", "restart", CONTAINER], check=True, stdout=subprocess.DEVNULL)
     wait_for_home_assistant(token)
@@ -1286,16 +1294,20 @@ def assert_v3_migration(token: str) -> None:
             fail(f"The seeded version 3 store was not loaded: {tasks}")
         gutters = tasks[0]
         if gutters.get("recurrence") != {"type": "interval", "days": 30} or gutters.get("anchor") is not None:
-            fail(f"v3 task fields changed during the v3 -> v5 migration: {gutters}")
+            fail(f"v3 task fields changed during the v3 -> v8 migration: {gutters}")
+        if gutters.get("tags") != []:
+            fail(f"v3 task lacks the v8 empty tags list: {gutters}")
         if gutters.get("history") != [
             {"kind": "completed", "completed_at": "2029-09-01T09:00:00+00:00", "actual_minutes": 20, "user_id": None, "member_id": None, "declared": True}
         ]:
-            fail(f"v3 declared history changed during the v3 -> v5 migration: {gutters}")
+            fail(f"v3 declared history changed during the v3 -> v8 migration: {gutters}")
         stored = read_store_file()
         if stored.get("version") != STORAGE_VERSION:
             fail(f"Store file was not rewritten as version {STORAGE_VERSION}: version={stored.get('version')}")
         if "anchor" in stored.get("data", {}).get("tasks", [{}])[0]:
             fail(f"v3 -> v4 migration must not add an anchor to a non-weekly task: {stored}")
+        if stored.get("data", {}).get("tasks", [{}])[0].get("tags") != []:
+            fail(f"Stored v3 task lacks the v8 empty tags list: {stored}")
     finally:
         ws.close()
     print(f"Version 3 store was migrated to version {STORAGE_VERSION} on load.")
