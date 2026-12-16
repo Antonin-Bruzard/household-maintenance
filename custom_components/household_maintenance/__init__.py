@@ -909,7 +909,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     notifications = NotificationManager(hass, entry, _store(hass))
     hass.data[DOMAIN]["notifications"] = notifications
-    entry.async_on_unload(hass.bus.async_listen(EVENT_TAG_SCANNED, _async_handle_tag_scanned))
+
+    async def _on_tag_scanned(event: Event) -> None:
+        await _async_handle_tag_scanned(hass, event)
+
+    entry.async_on_unload(hass.bus.async_listen(EVENT_TAG_SCANNED, _on_tag_scanned))
     _async_schedule_reminders(hass, entry)
     await _async_sync_trigger_listeners(hass)
     return True
