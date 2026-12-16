@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.8.0] - 2026-12-16
+
+### Features
+- **Tâches liées à des tags NFC.** Chaque tâche peut être liée à un ou plusieurs tags Home Assistant : section « Tags NFC » dans l'éditeur après la récurrence (puces avec icône `mdi:nfc-variant` et croix, liste déroulante « Ajouter un tag… », aide, bouton « Scanner pour lier » avec décompte de 60 s et Annuler ; un tag supprimé de HA mais lié s'affiche « Tag inconnu » et reste retirable). Rien n'est enregistré avant « Enregistrer ». Badge « NFC » ou « NFC ×N » sur la carte de tâche (panneau et carte Lovelace).
+- **Validation par scan.** L'événement `tag_scanned` valide les tâches liées dues ou en retard, sinon la tâche liée à l'échéance la plus proche (validation en avance). L'historique enregistre `actual_minutes: null`, l'utilisateur HA du téléphone (`mobile_app`) et le membre lié à sa personne, ou `null` si inconnu. Le téléphone qui a scanné reçoit « ✓ <tâche> validée » avec le même tag de notification que le rappel ; un double scan dans les 60 s est ignoré.
+- **Rappel quotidien des tâches à tag.** À 20:00 par défaut (heure de Home Assistant, réglable via « Heure du rappel » dans les options), les téléphones des appareils de la tâche présents à la maison reçoivent « <tâche> n'est pas faite » / « Scannez le tag pour la valider. ». Répété chaque soir tant que la tâche reste en retard, arrêté dès la validation ; personne à la maison = aucun envoi, pas de report.
+- **Notifications étendues aux tâches à tag.** La section Notification est visible pour une tâche déclenchée ou liée à au moins un tag ; le toggle devient « Rappeler si la tâche n'est pas faite » pour une tâche à tag.
+- Nouvelles commandes WebSocket `household_maintenance/tags`, `household_maintenance/scan_tag` et `household_maintenance/scan_tag_cancel`.
+
+### Other
+- Changement : « seulement à la maison » se base désormais sur la présence de la personne liée au téléphone (repli sur le tracker du téléphone sans personne liée), pour toutes les notifications.
+- Stockage version 8 : chaque tâche reçoit `tags: []` à la migration, sans autre modification.
+
 ## [1.7.2] - 2026-12-16
 
 ### Correctifs

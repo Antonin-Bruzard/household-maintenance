@@ -10,13 +10,14 @@ Périmètre livré : `custom_components/household_maintenance/` (seul dossier in
 
 | Couche | Dossier / fichier | Responsabilité |
 |---|---|---|
-| Interface Home Assistant | `custom_components/household_maintenance/__init__.py` | Cycle de vie de l'entrée de config, commandes WebSocket `household_maintenance/*`, actions `trigger` / `complete`, contrôle des permissions, enregistrement du panneau et des fichiers statiques, événement `household_maintenance_updated`. |
+| Interface Home Assistant | `custom_components/household_maintenance/__init__.py` | Cycle de vie de l'entrée de config, commandes WebSocket `household_maintenance/*`, actions `trigger` / `complete`, contrôle des permissions, enregistrement du panneau et des fichiers statiques, événement `household_maintenance_updated`, écoute de l'événement externe `tag_scanned`, rappel quotidien NFC. |
 | Interface Home Assistant | `config_flow.py` | Flux de configuration UI, une seule instance (`unique_id = DOMAIN`). |
 | Interface Home Assistant | `sensor.py` | Entité `sensor.household_maintenance_due` : projection lue dans le store, rafraîchie sur événement, à minuit et toutes les 15 min. |
-| Interface Home Assistant | `notifications.py` | `NotificationManager` : lit les registres d'appareils, appelle les services internes `notify.mobile_app_*` en arrière-plan. Toute décision (quoi, quand, quel texte) est dans `model.py`. |
-| Persistance | `store.py` | `MaintenanceStore` : seul écrivain des tâches et des membres (verrou `asyncio.Lock`), `homeassistant.helpers.storage.Store` (clé `household_maintenance.tasks`, version 7) et migrations au chargement. Garde en mémoire les instantanés d'annulation (60 s, non persistés). |
-| Domaine (pur) | `model.py` | Validation des champs, construction et mutations de tâches, statuts, tri, projection API et capteur, fonctions pures du déclencheur d’entité, migrations v1→…→v7, règles pures des notifications. Aucun import Home Assistant, aucune I/O. |
+| Interface Home Assistant | `notifications.py` | `NotificationManager` : lit les registres d'appareils, appelle les services internes `notify.mobile_app_*` en arrière-plan, envoie les rappels quotidiens des tâches à tag et les confirmations de scan. Toute décision (quoi, quand, quel texte) est dans `model.py`. |
+| Persistance | `store.py` | `MaintenanceStore` : seul écrivain des tâches et des membres (verrou `asyncio.Lock`), `homeassistant.helpers.storage.Store` (clé `household_maintenance.tasks`, version 8) et migrations au chargement. Garde en mémoire les instantanés d'annulation (60 s, non persistés). |
+| Domaine (pur) | `model.py` | Validation des champs, construction et mutations de tâches, statuts, tri, projection API et capteur, fonctions pures du déclencheur d’entité, migrations v1→…→v8, règles pures des notifications, du scan NFC et du rappel quotidien. Aucun import Home Assistant, aucune I/O. |
 | Domaine (sans HA) | `catalog.py` | Chargement et validation stricte du catalogue de modèles (`catalog/*.json`, `ids.lock`), choix de langue, projection client sans `sources`. Aucun import Home Assistant, mais lecture disque bloquante (`catalog.py:406-429`), appelée seulement dans l'executor (A11). |
+| Interface Home Assistant | `tags.py` | Lecture seule du registre des tags NFC de Home Assistant (`hass.data` du composant `tag`, noms dans le registre d'entités) : liste `{"id", "name"}` et ids connus pour la validation. |
 | Constantes | `const.py` | Domaine, clés de stockage, URL, noms d'actions et d'attributs. |
 | Frontend | `frontend/panel.js`, `frontend/household-maintenance-card.js` | Panneau latéral et carte Lovelace en JavaScript natif, sans build ni dépendance. Parlent au backend uniquement par WebSocket. |
 | Outillage (non livré) | `tests/`, `scripts/`, `verify.sh`, pipeline local (hors dépôt) | Tests unitaires sans HA, test runtime HA en conteneur jetable, bump de version, CI et release. |
@@ -31,6 +32,7 @@ frontend/*.js ──WebSocket──▶ __init__.py ──▶ store.py ──▶ 
                                   │              └──────▶ catalog.py
 sensor.py ──────────────────────▶ store.py
 __init__.py ──▶ notifications.py ──▶ store.py, model.py
+__init__.py ──▶ tags.py ──▶ entity_registry (HA)
 __init__.py ──▶ model.py, catalog.py (constantes de schéma, langue, projection publique)
 __init__.py, store.py, sensor.py, config_flow.py ──▶ const.py
 ```
@@ -80,6 +82,7 @@ __init__.py, store.py, sensor.py, config_flow.py ──▶ const.py
 - **A18** : un changement du contrat WebSocket, des actions ou du format stocké est documenté dans `README.md` et couvert par `scripts/verify_ha_runtime.py` ; un changement incompatible est une version majeure. (Source : README « Releases and versioning ».)
 - **A19** : la version vient de `manifest.json`, est changée par `scripts/bump_version.py` avec son entrée `CHANGELOG.md` ; le tag et la release GitHub sont créés seulement par le pipeline local de release exécuté hors du dépôt, sur la machine du mainteneur. (Source : README « Releases and versioning ».)
 - **A21** : `catalog/fr.json`, `catalog/en.json` et `catalog/ids.lock` sont livrés dans `custom_components/household_maintenance/catalog/` ; `verify.sh` échoue (code non nul) si l'un d'eux manque, et les tests de `tests/test_catalog_files.py` ne sont plus sautés. Le contenu de la branche `hm-cat-content` est fusionné avant la prochaine release. (Décision du 2026-12-01.)
+- **A22** : l'événement externe `tag_scanned` (champs `tag_id`, `device_id`) est écouté dans `__init__.py` uniquement, abonnement retiré au déchargement de l'entrée (A16). Un scan est d'abord consommé par une commande `household_maintenance/scan_tag` en attente (liaison, 60 s max) ; sinon il passe par `_async_apply` (opération `tag_scan`), sous `operation_lock`, après le garde anti-double-scan de 60 s. Le téléphone est résolu par la config entry `mobile_app` (`data.user_id`), l'utilisateur par l'entité `person.*` liée, le membre par `person_entity_id`. Aucune donnée du bus n'est interprétée comme un service ou une commande. (Issue #53, décision 1.8.0.)
 
 ## Décisions (ADR)
 
@@ -121,5 +124,7 @@ Le dépôt n'a pas de dossier `docs/adr/`. Les décisions ci-dessous sont recons
 | D-32 | 2026-12-09 | `clear_notification` avec le tag `household_maintenance_<task_id>` dès que la tâche n'est plus due (complétion, report, suppression), vers les appareils qui l'ont reçue (mémorisés dans le store, `notify_state`). | Issue #46. |
 | D-33 | 2026-12-09 | Store version 7 : `notify`, `notify_state`, `end_count`, `max_minutes` et compteurs du cycle. | A12. |
 | D-34 | 2026-12-11 | CI et release exécutées par un pipeline local sur la machine du mainteneur, sans GitHub Actions ; les résultats sont publiés en statuses de commit `ci/*` par l'outil d'orchestration, jamais par les contrôles eux-mêmes, et la release manifest reste identique (tag `vX.Y.Z`, notes du CHANGELOG). Le contrôle HACS local est un équivalent partiel de la HACS Action officielle (structure et métadonnées), pas l'action officielle elle-même. Remplace D-11 et D-14 pour le mécanisme d'exécution ; leurs exigences de fond (moindre privilège, versions épinglées, matrice des deux versions HA) restent portées par les pipelines locales. | Décision de l'utilisateur (2026-12-11) : GitHub Actions coupé sur le dépôt. |
+| D-35 | 2026-12-16 | Tâches liées à des tags NFC (`tags: []`, stockage v8) : le scan d'un tag valide toutes les tâches liées dues/en retard, sinon la plus proche à échéance ; sans téléphone/membre connu la validation a lieu avec `member_id: null` ; anti double scan 60 s ; confirmation « ✓ <tâche> validée » au seul téléphone qui a scanné, même tag que le rappel. Les notifications sont autorisées sur une tâche déclenchée ou liée à au moins un tag. Le registre des tags est lu côté backend (`hass.data` du composant `tag`, noms via le registre d'entités). | Issue #53, décisions PO/PM (1.8.0). |
+| D-36 | 2026-12-16 | Rappel quotidien des tâches à tag à l'heure globale `notify_reminder_time` (défaut `20:00`, heure HA) : tâches liées à un tag, dues/au retard, `notify.enabled` vrai ; appareils de la tâche ou globaux, filtrés sur les téléphones à la maison uniquement, sans report si personne n'est à la maison ; texte fixe « <tâche> n'est pas faite » / « Scannez le tag pour la valider. ». | Issue #53, décisions PO (1.8.0). |
 
 - **A20** : le code respecte les décisions ci-dessus ; un changement de décision passe par une nouvelle ligne de ce tableau (ou un ADR dans `docs/adr/` si le dossier est créé). (Décision du 2026-12-01.)

@@ -21,6 +21,8 @@ In the panel, every user can:
 - mark any task as done (**Fait**), optionally choosing the household member and the actual duration in minutes, and undo it within 60 seconds;
 - postpone a dated task (**Reporter**), and undo the postponement within 60 seconds.
 
+Tasks can also be linked to one or more Home Assistant NFC tags: scanning a linked tag completes the task (early if needed, with a confirmation on the phone that scanned), and a daily reminder at 20:00 (configurable) reminds the phones at home when a tagged task is due or late. See [NFC tags](#nfc-tags).
+
 Only administrators see the controls to create, edit, delete and trigger tasks; they are not shown to other users (see [Permissions](#permissions)). The task form covers every field of the [data model](#data-model): title, description, area, recurrence, due date, advance notice, ideal window, estimated duration, effort, assignees, concrete risk and display icon and, when editing, a "last time done" date recorded as a [declared completion](#declared-completions). Assignees are picked from the Home Assistant users; leaving none selected keeps the task unassigned. Assignee names are shown when they are known, and no per-person lateness statistics are displayed. A third **Membres** tab, shown to administrators only, manages the [household members](#household-members) (create, edit, archive).
 
 A task activated from the [catalog](#task-catalog) shows a **Recommendations** block in its details, visible to every user, with the template's current "why", steps, materials and precautions, even when the template is retired. When the template's recommended frequency has changed, administrators also see a banner offering to adopt or ignore the new interval (see [Frequency proposals](#frequency-proposals)).
@@ -103,7 +105,7 @@ The card is a summary only: creating, editing, deleting and sorting tasks happen
 
 ## Data model
 
-Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 7). A task contains:
+Tasks are stored locally with `homeassistant.helpers.storage.Store` under the key `household_maintenance.tasks` (storage version 8). A task contains:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -123,6 +125,7 @@ Tasks are stored locally with `homeassistant.helpers.storage.Store` under the ke
 | `assignees` | list of Home Assistant user ids | Default empty, meaning unassigned. Never filled automatically. Unknown ids are rejected. |
 | `concrete_risk` | boolean | Default false. True when skipping the task has a real consequence (safety, damage). |
 | `icon` | string or null | Optional display icon (`mdi:<name>`). Null by default; falls back to the template, the area or `mdi:broom` (see `display_icon` below). |
+| `tags` | list of strings | Home Assistant NFC tag ids linked to the task. Empty by default; a tag can be linked to several tasks, and removing it from a task never deletes it from Home Assistant. Known tag ids are validated on `create`/`update`; a tag already linked stays accepted (and removable) if it is later deleted from Home Assistant. |
 | `template_id` | string or null | Id of the [catalog](#task-catalog) template the task was activated from. Null for a task created by hand. Set only by activation. |
 | `template_revision_seen` | integer or null | Last template revision whose frequency was offered for this task (see [Frequency proposals](#frequency-proposals)). Null when `template_id` is null. |
 | `history` | list | Chronological entries, each tagged with a `kind`: `completed` entries carry `{"completed_at", "actual_minutes", "user_id", "member_id", "declared"}` and `postponed` entries carry `{"at", "from_due", "to_due", "member_id", "user_id"}`. `declared` is false for a completion recorded by the integration and true for a "last time done" date declared by an administrator (see [Declared completions](#declared-completions)). `member_id` is the [household member](#household-members) chosen in the popup (or null), while `user_id` is always the Home Assistant account that submitted the action. |
@@ -181,7 +184,7 @@ Ties are broken by title (case-insensitive). `sort: "due"` orders by `due_at` on
 
 ### Migration from older storage versions
 
-Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 7. A version 1 store goes through every step in order.
+Older stores are migrated automatically when the integration loads, through the `Store` migration mechanism, and rewritten as version 8. A version 1 store goes through every step in order.
 
 From version 1 to version 2:
 
@@ -216,6 +219,10 @@ From version 6 to version 7:
 - every task gets `notify: null` (no existing task starts notifying) and an empty internal notification state;
 - every `cycle_end` trigger gets `end_count: 1` and `max_minutes: 0`, so it behaves as before.
 
+From version 7 to version 8:
+
+- every task gets `tags: []`; existing tasks are otherwise unchanged.
+
 ## Household members
 
 The integration tracks the people of the household separately from Home Assistant users. A member is `{id, name, icon, color, person_entity_id, archived}`:
@@ -242,7 +249,7 @@ An undo is refused when more than 60 seconds have passed, when the task changed 
 - Creating, updating, triggering and deleting tasks, activating catalog templates, answering frequency proposals and creating/updating/archiving household members require a Home Assistant administrator. Other users receive the `unauthorized` error.
 - The [actions](#actions) follow the same split: any user may call `household_maintenance.complete`; `household_maintenance.trigger` is refused for a non-admin user and allowed for administrators and for calls without a user (automations, scripts run by Home Assistant itself).
 - Undoing a completion or a postpone requires the author of the action or an administrator.
-- Notification settings (the task `notify` field and the integration options) require an administrator, like every other change.
+- Notification settings and NFC tag links (the task `notify` and `tags` fields, the integration options, `scan_tag` and `scan_tag_cancel`) require an administrator, like every other change. Reading the known tags list (`household_maintenance/tags`) is open to any authenticated user, like the task list.
 - There is no anonymous access: every command goes through the authenticated Home Assistant WebSocket connection.
 
 ## WebSocket API
@@ -265,14 +272,17 @@ An undo is refused when more than 60 seconds have passed, when the task changed 
 | `household_maintenance/frequency_proposal` | admin | `task_id`, `accept` (boolean) | the updated task, see [Frequency proposals](#frequency-proposals) |
 | `household_maintenance/trigger` | admin | `task_id` of a `triggered` task | the updated task |
 | `household_maintenance/delete` | admin | `task_id` | `{"task_id": ...}` |
+| `household_maintenance/tags` | any user | — | `{"tags": [{"id", "name"}, ...]}`: known Home Assistant NFC tags (id when unnamed) |
+| `household_maintenance/scan_tag` | admin | — | waits up to 60 s for the next `tag_scanned` event and returns `{"tag_id": ...}` (null on timeout); a scan consumed this way is not used to validate a task |
+| `household_maintenance/scan_tag_cancel` | admin | — | cancels a pending `scan_tag`, which returns `{"tag_id": null}` |
 
 The account recorded in a completion's or postpone's history is always the authenticated user of the WebSocket connection; it cannot be supplied by the client. The `member_id` (which household member did the task) is supplied by the client but validated server-side against the active members.
 
-Editable fields are `title`, `description`, `area_id`, `recurrence`, `due_at`, `advance_notice_days`, `grace_days`, `estimated_minutes`, `effort`, `assignees`, `concrete_risk` and `icon`. `template_id` and `template_revision_seen` are not editable.
+Editable fields are `title`, `description`, `area_id`, `recurrence`, `due_at`, `advance_notice_days`, `grace_days`, `estimated_minutes`, `effort`, `assignees`, `concrete_risk`, `icon`, `tags` and `notify`. `template_id` and `template_revision_seen` are not editable.
 
 Errors: `invalid_task` (invalid value, unknown area, user, member or entity, unsupported field inside `changes`, triggering a non-triggered task, completing a task that is already done, unknown or retired template, future `last_done_at`, no current frequency proposal, a `member_id` that does not name an active member, or an invalid `until`), `not_found` (unknown `task_id` or `member_id`), `unauthorized` (non-admin mutation, or a non-author non-admin `undo`), `not_loaded` (integration not configured), `invalid_format` (unknown command parameter, such as the removed `priority` on `create` or an unknown key in an activation item, or an `items` list that is empty or longer than 50).
 
-Each successful change, completion included, fires the `household_maintenance_updated` event on the Home Assistant bus with `{"action", "task_id"}`. An activation fires a single event `{"action": "activate", "task_ids": [...]}` for the whole batch. Home Assistant only lets administrators subscribe to custom events with `subscribe_events`; non-admin clients use `household_maintenance/subscribe` instead.
+Each successful change, completion included, fires the `household_maintenance_updated` event on the Home Assistant bus with `{"action", "task_id"}`. An activation fires a single event `{"action": "activate", "task_ids": [...]}` for the whole batch, and a tag scan that completes tasks fires `{"action": "tag_scan", "task_ids": [...]}`. Home Assistant only lets administrators subscribe to custom events with `subscribe_events`; non-admin clients use `household_maintenance/subscribe` instead.
 
 ## Task catalog
 
@@ -417,7 +427,7 @@ In both cases `template_revision_seen` becomes R, so the same proposal is offere
 
 ## Notifications
 
-**Only `triggered` tasks notify.** A task with notifications enabled sends one notification to Home Assistant companion app phones when it is **triggered**: by its `state` or `cycle_end` trigger, the `trigger` action or the `trigger` command. Dated recurrences (`interval`, `weekly`, `once`) never notify. Nothing is sent for any task until you enable it.
+Notifications are available on two kinds of tasks: a **`triggered`** task notifies when it is **triggered** (by its `state` or `cycle_end` trigger, the `trigger` action or the `trigger` command), and a task linked to at least one **NFC tag** can receive its daily reminder at the configured time and the scan confirmation. The Notification section of the task form is shown when the task is `triggered` or has at least one tag. Nothing is sent for any task until you enable it.
 
 ### Defaults for the whole integration
 
@@ -427,8 +437,9 @@ In both cases `template_revision_seen` becomes R, so the same proposal is offere
 |---|---|---|
 | Recipient devices | none | Devices of the `mobile_app` integration, at most 10. Sent through `notify.mobile_app_<device>`. |
 | Time window | enabled, 09:00–23:00 | In the Home Assistant time zone. It may cross midnight; the same start and end means all day. |
-| Only devices at home | off | Uses the device's `device_tracker` (state `home`). |
+| Only devices at home | off | Companion phone → `mobile_app` config entry user → linked `person.*`: requires `person.state == "home"`. Falls back to the device's own `device_tracker` (`home`) only when no person is linked to that user. Applies to triggered notifications and tag reminders; the tag-scan confirmation is always sent to the phone that scanned, regardless of presence (the scanner is standing at the tag). |
 | Android channel | `Maintenance` | At most 64 characters. |
+| Reminder time | `20:00` | Daily Home Assistant local time of the reminder for tasks linked to an NFC tag (see [NFC tags](#nfc-tags)). `HH:MM`. |
 
 ### Per task
 
@@ -440,7 +451,7 @@ In the **Notification** section of the task form, or the `notify` field of `crea
 
 Only `enabled` is required. A null or empty value inherits the default: the recipient devices, **an empty title is the task name**, an empty message is `Task due.` (`Tâche à faire.` when Home Assistant is in French), then the channel and the presence filter of the options. `title` is at most 100 characters, `message` at most 500. Both are **plain text**: Jinja is never evaluated. Companion app commands (`clear_notification`, `command_…`, `tts`…) are refused as messages.
 
-`notify` is refused (`invalid_task`: `notify is allowed only on triggered tasks`) on any other recurrence. **Changing a triggered task to a dated recurrence removes its `notify` settings.**
+`notify` is refused (`invalid_task`: `notify is allowed only on triggered tasks or tasks linked to tags`) on a task that is neither triggered nor linked to a tag. **Removing the last tag from a dated task, or changing a triggered task to a dated recurrence without tags, removes its `notify` settings.**
 
 ### Behaviour
 
@@ -450,6 +461,30 @@ Only `enabled` is required. A null or empty value inherits the default: the reci
 - A postponed task is not notified again when the new date arrives.
 - **Completing, postponing or deleting a task clears the notification** on the phones that received it (tag `household_maintenance_<task_id>`). The notification is sticky and uses the task icon.
 - A notify service that fails (removed phone…) is logged as a warning and never blocks the change.
+- **Tagged tasks** also receive the daily reminder (title `"<task> n'est pas faite"`, message `"Scannez le tag pour la valider."`, same notification tag) only on phones at home, and a scan validation sends `"✓ <task> validée"` only to the phone that scanned (always, without presence filter), replacing any reminder already displayed (see [NFC tags](#nfc-tags)).
+
+## NFC tags
+
+A task can be linked to one or more Home Assistant NFC tags (`tags` field). The task form has a **Tags NFC** section after the recurrence: chips with the `mdi:nfc-variant` icon and a remove cross, a drop-down **Ajouter un tag…** listing the tags known to Home Assistant by name (or id when unnamed), the help text and a **Scanner pour lier** button. A tag already linked but deleted from Home Assistant shows as **Tag inconnu** and can still be removed. Nothing is saved until **Enregistrer**.
+
+Scanning to link waits for the next tag scanned within 60 seconds on any phone, with a countdown and **Annuler**; success adds the chip and shows « Tag « X » ajouté à la tâche. », failure after 60 s shows « Aucun tag scanné. » with **Réessayer**. One tag may be linked to several tasks and a task to several tags; removing a tag from a task never deletes it from Home Assistant. A task with at least one tag shows a **NFC** badge on the panel task row (and on the Lovelace card), **NFC ×N** when it has several tags.
+
+### Tag registry and scan events
+
+The known tags list is read **on the backend** from the Home Assistant `tag` component storage collection (`hass.data`), with names resolved from the entity registry, and exposed through `household_maintenance/tags`. This is the same data as the frontend `tag/list` command but works for non-administrator users and avoids depending on the admin-only WebSocket. Scanning to link uses `household_maintenance/scan_tag` / `scan_tag_cancel`.
+
+The integration listens to the Home Assistant **`tag_scanned`** event (`tag_id`, `device_id` fields). The phone is mapped to a Home Assistant user through its `mobile_app` config entry (`data.user_id`); that user is mapped to a household member through the `person.*` entity whose `user_id` attribute matches, and the member whose `person_entity_id` is that entity. When no person/member matches (or the scan comes from a reader without a device), the completion is still recorded with `member_id: null` and `user_id: null`.
+
+### Validation by scan
+
+- If one or more tasks linked to the scanned tag are due today, due or overdue, **all of them** are completed; otherwise only the linked task with the nearest due date is completed early (dormant triggered tasks and completed `once` tasks are ignored).
+- The history entry has `actual_minutes: null`, `user_id` equal to the Home Assistant user of the scanning phone, and `member_id` equal to the linked household member (or `null`). The next due date is recomputed exactly like a manual completion.
+- The phone that scanned always receives a confirmation notification « ✓ <task> validée » through its `notify.mobile_app_*` service, with the same tag `household_maintenance_<task_id>` as the reminder, replacing it; this confirmation is not filtered by presence (scanning means standing at the tag).
+- A double scan of the same tag within 60 seconds is ignored and creates no second completion.
+
+### Daily reminder
+
+Every evening at the configured reminder time (default **20:00**, Home Assistant local time), each task linked to at least one tag, due today or late and not validated, sends a notification to the task's notification devices (task override or global options). Only phones at home receive it; when nobody is home nothing is sent and nothing is deferred. The reminder repeats every evening while the task stays late and stops as soon as the task is completed (scan or panel). A task completed before the reminder time triggers nothing. The text is fixed by the product decision: title « <task> n'est pas faite », message « Scannez le tag pour la valider. » (English: « <task> is not done », « Scan the tag to validate it. »). The existing notification time window applies to triggered-task notifications, not to the daily reminder whose time is its own option.
 
 ## Automations
 

@@ -8,8 +8,10 @@ STORAGE_KEY = f"{DOMAIN}.tasks"
 # persisted trigger state. Version 6: household ``members``, ``last_member_id``
 # and the per-task ``icon`` field (history entries gain ``kind`` and
 # ``member_id``). Version 7: per-task ``notify`` and ``notify_state``, and the
-# ``end_count`` / ``max_minutes`` settings of ``cycle_end`` triggers. Older stores are migrated on load (see store.py).
-STORAGE_VERSION = 7
+# ``end_count`` / ``max_minutes`` settings of ``cycle_end`` triggers. Version 8: per-task
+# ``tags`` (lists of Home Assistant NFC tag ids, empty by default). Older stores are
+# migrated on load (see store.py).
+STORAGE_VERSION = 8
 DATA_STORE = "store"
 # Read-only task template catalog shipped with the integration (see catalog.py).
 CATALOG_DIRECTORY = "catalog"
@@ -23,6 +25,10 @@ PANEL_ICON = "mdi:toolbox-outline"
 CONF_SIDEBAR_TITLE = "sidebar_title"
 CONF_SIDEBAR_ICON = "sidebar_icon"
 EVENT_UPDATED = f"{DOMAIN}_updated"
+# Home Assistant event fired by the tag component on every NFC tag scan.
+EVENT_TAG_SCANNED = "tag_scanned"
+# Daily reminder default time, used when the options cannot be read.
+DEFAULT_REMINDER_TIME = "20:00"
 SERVICE_TRIGGER = "trigger"
 SERVICE_COMPLETE = "complete"
 ATTR_TASK_ID = "task_id"

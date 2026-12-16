@@ -65,6 +65,8 @@ const I18N = {
     "card.dueAgo": "prévue il y a {days} j",
     "card.dueYesterday": "prévue hier",
     "card.triggerLinked": "Relié à {name}",
+    "card.nfcBadge": "NFC",
+    "card.nfcBadgeCount": "NFC ×{n}",
     "card.done": "Fait",
     "card.doneAria": "Marquer « {title} » comme faite",
     "card.minutesPlaceholder": "min",
@@ -150,6 +152,8 @@ const I18N = {
     "card.due": "Due {date}",
     "card.dueTitle": "Due: {date}",
     "card.triggerLinked": "Linked to {name}",
+    "card.nfcBadge": "NFC",
+    "card.nfcBadgeCount": "NFC ×{n}",
     "card.overdueBy": "{days} d late",
     "card.overdueSince": "late since yesterday",
     "card.dueAgo": "due {days} d ago",
@@ -535,6 +539,9 @@ const STYLE = `
   .badge.area::before { display: none; }
   .badge.area ha-icon { --mdc-icon-size: 14px; color: var(--secondary-text-color, #616161); }
   .badge.area .area-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge.nfc { border-color: var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .badge.nfc::before { display: none; }
+  .badge.nfc ha-icon { --mdc-icon-size: 14px; color: var(--secondary-text-color, #616161); }
   .done { display: inline-flex; gap: 6px; align-items: center; }
   input {
     width: 76px; min-height: 36px; padding: 4px 8px; font: inherit; font-size: 14px;
@@ -1075,6 +1082,15 @@ class HouseholdMaintenanceCard extends HTMLElement {
       : null;
     const due = show.due ? relativeDue(this._hass, task) : "";
     const recurrence = show.recurrence ? recurrenceText(task.recurrence, this._t, this._hass) : "";
+    const tags = task.tags || [];
+    const nfc = tags.length
+      ? h(
+          "span",
+          { class: "badge nfc" },
+          h("ha-icon", { icon: "mdi:nfc-variant" }),
+          h("span", { text: tags.length > 1 ? this._t("card.nfcBadgeCount", { n: tags.length }) : this._t("card.nfcBadge") }),
+        )
+      : null;
     return h(
       "li",
       { class: "task", "data-status": task.status },
@@ -1098,6 +1114,7 @@ class HouseholdMaintenanceCard extends HTMLElement {
             : null,
           show.duration && task.estimated_minutes ? h("span", { class: "duration", text: this._t("card.estimated", { min: task.estimated_minutes }) }) : null,
           show.trigger && task.trigger ? h("span", { text: this._t("card.triggerLinked", { name: cardEntityName(this._hass, task.trigger.entity_id) }) }) : null,
+          nfc,
           recurrence ? h("span", { class: "recurrence", text: recurrence }) : null,
         ),
       ),

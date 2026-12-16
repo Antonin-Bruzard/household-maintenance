@@ -13,8 +13,8 @@
   "options": {
     "step": {
       "init": {
-        "title": "Menu latéral et notifications",
-        "description": "Nom et icône de l'entrée Maintenance du menu latéral, et réglages par défaut des notifications de tâches. Les changements s'appliquent immédiatement. Les notifications s'activent tâche par tâche dans le panneau.",
+        "title": "Menu latéral, notifications et rappels NFC",
+        "description": "Nom et icône de l'entrée Maintenance du menu latéral, réglages par défaut des notifications et heure du rappel quotidien NFC. Les changements s'appliquent immédiatement. Les notifications s'activent tâche par tâche dans le panneau.",
         "data": {
           "sidebar_title": "Nom",
           "sidebar_icon": "Icône",
@@ -23,11 +23,13 @@
           "notify_window_start": "Début de la plage",
           "notify_window_end": "Fin de la plage",
           "notify_home_only": "Seulement les téléphones à la maison",
-          "notify_channel": "Channel de notification Android"
+          "notify_channel": "Channel de notification Android",
+          "notify_reminder_time": "Heure du rappel"
         },
         "data_description": {
           "notify_window_enabled": "Une notification prévue hors de la plage est supprimée, jamais reportée.",
-          "notify_window_end": "Une fin avant le début fait passer la plage par minuit."
+          "notify_window_end": "Une fin avant le début fait passer la plage par minuit.",
+          "notify_reminder_time": "Heure quotidienne du rappel des tâches liées à un tag NFC (heure de Home Assistant)."
         }
       }
     },
