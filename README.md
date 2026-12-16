@@ -437,7 +437,7 @@ Notifications are available on two kinds of tasks: a **`triggered`** task notifi
 |---|---|---|
 | Recipient devices | none | Devices of the `mobile_app` integration, at most 10. Sent through `notify.mobile_app_<device>`. |
 | Time window | enabled, 09:00–23:00 | In the Home Assistant time zone. It may cross midnight; the same start and end means all day. |
-| Only devices at home | off | Companion phone → `mobile_app` config entry user → linked `person.*`: requires `person.state == "home"`. Falls back to the device's own `device_tracker` (`home`) only when no person is linked to that user. Applies to triggered notifications, tag reminders and tag scan confirmations. |
+| Only devices at home | off | Companion phone → `mobile_app` config entry user → linked `person.*`: requires `person.state == "home"`. Falls back to the device's own `device_tracker` (`home`) only when no person is linked to that user. Applies to triggered notifications and tag reminders; the tag-scan confirmation is always sent to the phone that scanned, regardless of presence (the scanner is standing at the tag). |
 | Android channel | `Maintenance` | At most 64 characters. |
 | Reminder time | `20:00` | Daily Home Assistant local time of the reminder for tasks linked to an NFC tag (see [NFC tags](#nfc-tags)). `HH:MM`. |
 
@@ -461,7 +461,7 @@ Only `enabled` is required. A null or empty value inherits the default: the reci
 - A postponed task is not notified again when the new date arrives.
 - **Completing, postponing or deleting a task clears the notification** on the phones that received it (tag `household_maintenance_<task_id>`). The notification is sticky and uses the task icon.
 - A notify service that fails (removed phone…) is logged as a warning and never blocks the change.
-- **Tagged tasks** also receive the daily reminder (title `"<task> n'est pas faite"`, message `"Scannez le tag pour la valider."`, same notification tag) only on phones at home, and a scan validation sends `"✓ <task> validée"` only to the phone that scanned, replacing any reminder already displayed (see [NFC tags](#nfc-tags)).
+- **Tagged tasks** also receive the daily reminder (title `"<task> n'est pas faite"`, message `"Scannez le tag pour la valider."`, same notification tag) only on phones at home, and a scan validation sends `"✓ <task> validée"` only to the phone that scanned (always, without presence filter), replacing any reminder already displayed (see [NFC tags](#nfc-tags)).
 
 ## NFC tags
 
@@ -479,7 +479,7 @@ The integration listens to the Home Assistant **`tag_scanned`** event (`tag_id`,
 
 - If one or more tasks linked to the scanned tag are due today, due or overdue, **all of them** are completed; otherwise only the linked task with the nearest due date is completed early (dormant triggered tasks and completed `once` tasks are ignored).
 - The history entry has `actual_minutes: null`, `user_id` equal to the Home Assistant user of the scanning phone, and `member_id` equal to the linked household member (or `null`). The next due date is recomputed exactly like a manual completion.
-- The phone that scanned receives a confirmation notification « ✓ <task> validée » through its `notify.mobile_app_*` service, with the same tag `household_maintenance_<task_id>` as the reminder, replacing it.
+- The phone that scanned always receives a confirmation notification « ✓ <task> validée » through its `notify.mobile_app_*` service, with the same tag `household_maintenance_<task_id>` as the reminder, replacing it; this confirmation is not filtered by presence (scanning means standing at the tag).
 - A double scan of the same tag within 60 seconds is ignored and creates no second completion.
 
 ### Daily reminder

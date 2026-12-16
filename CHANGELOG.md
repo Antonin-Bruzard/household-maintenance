@@ -15,6 +15,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Nouvelles commandes WebSocket `household_maintenance/tags`, `household_maintenance/scan_tag` et `household_maintenance/scan_tag_cancel`.
 
 ### Other
+- Changement : « seulement à la maison » se base désormais sur la présence de la personne liée au téléphone (repli sur le tracker du téléphone sans personne liée), pour toutes les notifications.
 - Stockage version 8 : chaque tâche reçoit `tags: []` à la migration, sans autre modification.
 
 ## [1.7.2] - 2026-12-16

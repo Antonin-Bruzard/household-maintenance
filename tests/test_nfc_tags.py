@@ -382,6 +382,51 @@ class ReminderDeliveryTest(unittest.TestCase):
                 mock.patch.object(notifications.er, "async_entries_for_device", return_value=[tracker_away]):
             self.assertFalse(notifications._is_home(hass_away, "dev-1"))
 
+    def test_home_only_person_home_phone_not_home_is_notified(self) -> None:
+        notifications = self.load_notifications()
+        person = types.SimpleNamespace(
+            entity_id="person.alice", state="home", attributes={"user_id": "u1"}
+        )
+        hass, entry, tracker = self._home_env(notifications, [person], tracker_home=False)
+        patches = self._with_device(notifications, entry, tracker)
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        manager = self.manager(notifications, set())
+        manager._hass = hass
+        triggered = make(
+            recurrence={"type": "triggered"},
+            tags=[],
+            notify={"enabled": True, "devices": ["dev-1"], "home_only": True},
+        )
+        self.assertEqual(manager._recipients(triggered, NOW), ["dev-1"])
+        tagged = make(tags=["T1"], notify={"enabled": True, "devices": ["dev-1"]})
+        self.assertEqual(manager._reminder_recipients(tagged, EVENING), ["dev-1"])
+
+    def test_scan_confirmation_always_sent_to_scanning_phone(self) -> None:
+        notifications = self.load_notifications()
+        manager = self.manager(notifications, set())
+
+        class Store:
+            async def async_apply_notifications(self, before, recipients):
+                return [], []
+
+        manager._store = Store()
+        manager._async_call = mock.MagicMock(return_value="background-task")
+        task = model.present(make(title="Vaisselle", task_id="t1", tags=["T1"]), NOW)
+        # Even when the person is away (and the phone is not at home), the
+        # confirmation goes to the phone that scanned.
+        with mock.patch.object(notifications, "_is_home", return_value=False) as is_home:
+            asyncio.run(manager.async_sync({}, confirmations=[(task, "dev-away")]))
+            is_home.assert_not_called()
+        manager._entry.async_create_background_task.assert_called_once()
+        calls = manager._async_call.call_args[0][0]
+        self.assertEqual(len(calls), 1)
+        task_id, device_id, payload = calls[0]
+        self.assertEqual((task_id, device_id), ("t1", "dev-away"))
+        self.assertEqual(payload["message"], "✓ Vaisselle validée")
+        self.assertEqual(payload["data"]["tag"], "household_maintenance_t1")
+
     def test_home_only_also_filters_triggered_task_notifications(self) -> None:
         notifications = self.load_notifications()
         alice = types.SimpleNamespace(
