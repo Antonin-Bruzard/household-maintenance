@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.7.2] - 2026-12-16
+
+### Correctifs
+- **Nouveau logo : une maison avec une coche** (tâche ménagère faite), à la place du rectangle bleu barré de jaune qui n'évoquait rien. Une seule couleur, fond transparent, lisible à 24 px sur thème clair comme sombre. Fichiers `brand/icon.png`, `icon@2x.png`, `logo.png`, `logo@2x.png`, `dark_logo.png`, `dark_logo@2x.png` et `assets/logo.svg` remplacés. L'icône de la barre latérale ne change pas.
+
 ## [1.7.1] - 2026-12-12
 
 ### Correctifs
