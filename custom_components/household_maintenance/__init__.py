@@ -433,12 +433,11 @@ async def _async_handle_tag_scanned(hass: HomeAssistant, event: Event) -> None:
     if not isinstance(device_id, str) or len(device_id) > 64:
         device_id = None
     now = dt_util.now()
-    last_scans: dict[str, Any] = data.setdefault("tag_last_scan", {})
-    if model.scan_is_duplicate(last_scans.get(tag_id), now):
-        return
-    last_scans[tag_id] = now
-    user_id = mobile_app_user_id(hass, device_id) if device_id else None
     store = _store(hass)
+    last_scans: dict[str, Any] = data.setdefault("tag_last_scan", {})
+    if not model.record_tag_scan(last_scans, tag_id, linked=store.tag_is_linked(tag_id), now=now):
+        return
+    user_id = mobile_app_user_id(hass, device_id) if device_id else None
     member_id = _member_for_user(hass, store, user_id)
     try:
         await _async_apply(

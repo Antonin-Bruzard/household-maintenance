@@ -2,8 +2,9 @@
 
 Decisions (what to send, when, with which text) are pure functions of
 ``model.py``; this module only reads Home Assistant registries, calls the
-internal ``notify.mobile_app_*`` services. Only triggered tasks notify, when
-they are triggered. The integration opens no network connection itself (S11).
+internal ``notify.mobile_app_*`` services. Triggered tasks notify when they
+are triggered; tasks linked to NFC tags receive the daily reminder and scan
+confirmations. The integration opens no network connection itself (S11).
 """
 from __future__ import annotations
 
@@ -63,7 +64,42 @@ def mobile_app_user_id(hass: HomeAssistant, device_id: str) -> str | None:
     return user_id if isinstance(user_id, str) and user_id else None
 
 
+def _person_states_for_user(hass: HomeAssistant, user_id: str | None):
+    """Person states whose ``user_id`` attribute belongs to ``user_id``."""
+    if not user_id:
+        return []
+    states = getattr(hass, "states", None)
+    if states is None:
+        return []
+    try:
+        people = states.async_all("person")
+    except Exception:  # noqa: BLE001 - defensive against minimal/stub states
+        return []
+    result = []
+    for state in people:
+        attributes = getattr(state, "attributes", None) or {}
+        try:
+            linked = attributes.get("user_id")
+        except AttributeError:
+            linked = None
+        if linked == user_id:
+            result.append(state)
+    return result
+
+
 def _is_home(hass: HomeAssistant, device_id: str) -> bool:
+    """Whether the person of a companion phone is home.
+
+    The device is mapped to its Home Assistant user through the ``mobile_app``
+    config entry, then to the ``person.*`` entity linked to that user. If at
+    least one person is linked, only ``person.state == "home"`` counts. The
+    device's own ``device_tracker`` is a fallback used only when no person is
+    linked to that user (or no user/device is known).
+    """
+    user_id = mobile_app_user_id(hass, device_id)
+    people = _person_states_for_user(hass, user_id)
+    if people:
+        return any(state.state == "home" for state in people)
     for entity in er.async_entries_for_device(er.async_get(hass), device_id):
         if entity.domain != "device_tracker":
             continue
@@ -177,16 +213,18 @@ class NotificationManager:
             for task_id, device_id, payload in calls:
                 service = _notify_service(self._hass, device_id)
                 if service is None or not self._hass.services.has_service("notify", service):
-                    _LOGGER.warning("No notify service for device %s (task %s)", device_id, task_id)
+                    # S35: task id only, never device id or service name.
+                    _LOGGER.warning("No notify service for task %s", task_id)
                     continue
                 try:
                     await self._hass.services.async_call("notify", service, payload, blocking=True)
                 except Exception as exc:  # noqa: BLE001 - a notify failure is only logged
                     # The exception type only: its message may repeat the task text.
+                    # S35: task id and exception type only; never the device id
+                    # nor the service name (derived from the phone name).
                     _LOGGER.warning(
-                        "Notification of task %s through notify.%s failed (%s)",
+                        "Notification of task %s failed (%s)",
                         task_id,
-                        service,
                         type(exc).__name__,
                     )
 

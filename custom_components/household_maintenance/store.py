@@ -427,6 +427,10 @@ class MaintenanceStore:
                 await self._async_save()
             return sends
 
+    def tag_is_linked(self, tag_id: str) -> bool:
+        """Whether at least one stored task is linked to ``tag_id``."""
+        return any(tag_id in (task.get("tags") or []) for task in self._data["tasks"])
+
     def get_task(self, task_id: str) -> dict | None:
         """Return a copy of one stored task, or ``None`` when it is unknown."""
         for task in self._data["tasks"]:

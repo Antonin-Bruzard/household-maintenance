@@ -437,7 +437,7 @@ Notifications are available on two kinds of tasks: a **`triggered`** task notifi
 |---|---|---|
 | Recipient devices | none | Devices of the `mobile_app` integration, at most 10. Sent through `notify.mobile_app_<device>`. |
 | Time window | enabled, 09:00–23:00 | In the Home Assistant time zone. It may cross midnight; the same start and end means all day. |
-| Only devices at home | off | Uses the device's `device_tracker` (state `home`). |
+| Only devices at home | off | Companion phone → `mobile_app` config entry user → linked `person.*`: requires `person.state == "home"`. Falls back to the device's own `device_tracker` (`home`) only when no person is linked to that user. Applies to triggered notifications, tag reminders and tag scan confirmations. |
 | Android channel | `Maintenance` | At most 64 characters. |
 | Reminder time | `20:00` | Daily Home Assistant local time of the reminder for tasks linked to an NFC tag (see [NFC tags](#nfc-tags)). `HH:MM`. |
 

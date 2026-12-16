@@ -2165,6 +2165,36 @@ def scan_is_duplicate(last_scan: Any, now: datetime) -> bool:
     return (now - previous).total_seconds() < SCAN_DEDUP_SECONDS
 
 
+def record_tag_scan(
+    last_scans: dict[str, Any], tag_id: str, *, linked: bool, now: datetime
+) -> bool:
+    """Update the in-memory anti-double-scan guard; return whether to process.
+
+    Entries older than 60 seconds are purged on every scan. Unknown tags (not
+    linked to any task) are never remembered, so a stream of unknown tags
+    cannot grow the guard. A linked tag scanned again within 60 seconds is
+    ignored without overwriting its timestamp (B9).
+    """
+    _require_aware(now)
+    for key in list(last_scans):
+        try:
+            stale = not scan_is_duplicate(last_scans[key], now)
+        except ValueError:
+            stale = True
+        if stale:
+            last_scans.pop(key, None)
+    if not linked:
+        return False
+    try:
+        duplicate = scan_is_duplicate(last_scans.get(tag_id), now)
+    except ValueError:
+        duplicate = False
+    if duplicate:
+        return False
+    last_scans[tag_id] = now
+    return True
+
+
 def select_tasks_for_tag_scan(tasks: Iterable[dict[str, Any]], tag_id: str, now: datetime) -> list[dict[str, Any]]:
     """Tasks to validate when ``tag_id`` is scanned (B5, B6).
 

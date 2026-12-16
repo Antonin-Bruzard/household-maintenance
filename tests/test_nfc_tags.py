@@ -168,6 +168,28 @@ class ConfirmationTest(unittest.TestCase):
         self.assertNotIn("{{", safe["message"])
 
 
+class ScanGuardTest(unittest.TestCase):
+    def test_unknown_tags_are_not_remembered_and_stale_entries_are_purged(self) -> None:
+        last_scans: dict = {}
+        for index in range(500):
+            self.assertFalse(
+                model.record_tag_scan(last_scans, f"unknown-tag-{index}", linked=False, now=NOW)
+            )
+        self.assertEqual(last_scans, {}, "unknown tags must never grow the guard")
+        self.assertTrue(model.record_tag_scan(last_scans, "T1", linked=True, now=NOW))
+        self.assertEqual(last_scans, {"T1": NOW})
+        self.assertFalse(
+            model.record_tag_scan(last_scans, "T1", linked=True, now=NOW + timedelta(seconds=30))
+        )
+        self.assertEqual(last_scans["T1"], NOW, "a duplicate scan does not refresh the timestamp")
+        later = NOW + timedelta(seconds=61)
+        self.assertTrue(model.record_tag_scan(last_scans, "T2", linked=True, now=later))
+        self.assertEqual(last_scans, {"T2": later}, "entries older than 60 s are purged")
+        for index in range(200):
+            model.record_tag_scan(last_scans, f"unknown-{index}", linked=False, now=later)
+        self.assertEqual(last_scans, {"T2": later})
+
+
 class ReminderTest(unittest.TestCase):
     def test_b12_reminder_time_option_defaults_to_2000(self) -> None:
         self.assertEqual(OPTIONS["notify_reminder_time"], "20:00")
@@ -274,6 +296,176 @@ class ReminderDeliveryTest(unittest.TestCase):
         manager._store = Store()
         asyncio.run(manager.async_run_reminders(EVENING))
         manager._entry.async_create_background_task.assert_not_called()
+
+
+    def _states(self, values):
+        class States:
+            def __init__(self, items):
+                self._items = {item.entity_id: item for item in items}
+
+            def async_all(self, domain=None):
+                items = list(self._items.values())
+                if domain:
+                    return [item for item in items if item.entity_id.startswith(f"{domain}.")]
+                return items
+
+            def get(self, entity_id):
+                return self._items.get(entity_id)
+
+        return States(values)
+
+    def _home_env(self, notifications, people, tracker_home=True, user_id="u1"):
+        state = lambda entity_id, state_value, attributes=None: types.SimpleNamespace(
+            entity_id=entity_id, state=state_value, attributes=attributes or {}
+        )
+        tracker_state = "home" if tracker_home else "not_home"
+        states = self._states(
+            [
+                *people,
+                state("device_tracker.phone", tracker_state),
+            ]
+        )
+        hass = types.SimpleNamespace(
+            config=types.SimpleNamespace(language="fr"),
+            states=states,
+        )
+        entry = types.SimpleNamespace(data={"user_id": user_id, "device_name": "Secret Phone"})
+        tracker_entity = types.SimpleNamespace(domain="device_tracker", entity_id="device_tracker.phone")
+        return hass, entry, tracker_entity
+
+    def _with_device(self, notifications, entry, tracker_entity):
+        return [
+            mock.patch.object(notifications, "_mobile_app_devices", return_value={"dev-1": entry}),
+            mock.patch.object(notifications.er, "async_get", return_value=object()),
+            mock.patch.object(
+                notifications.er, "async_entries_for_device", return_value=[tracker_entity]
+            ),
+        ]
+
+    def test_home_only_person_absent_phone_present_is_not_home(self) -> None:
+        notifications = self.load_notifications()
+        person = types.SimpleNamespace(
+            entity_id="person.alice", state="not_home", attributes={"user_id": "u1"}
+        )
+        hass, entry, tracker = self._home_env(notifications, [person], tracker_home=True)
+        patches = self._with_device(notifications, entry, tracker)
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        self.assertFalse(notifications._is_home(hass, "dev-1"))
+
+    def test_home_only_person_home_is_home(self) -> None:
+        notifications = self.load_notifications()
+        person = types.SimpleNamespace(
+            entity_id="person.alice", state="home", attributes={"user_id": "u1"}
+        )
+        hass, entry, tracker = self._home_env(notifications, [person], tracker_home=False)
+        patches = self._with_device(notifications, entry, tracker)
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        self.assertTrue(notifications._is_home(hass, "dev-1"))
+
+    def test_home_only_falls_back_to_device_tracker_when_no_person_linked(self) -> None:
+        notifications = self.load_notifications()
+        hass, entry, tracker = self._home_env(notifications, [], tracker_home=True, user_id="u-no-person")
+        patches = self._with_device(notifications, entry, tracker)
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        self.assertTrue(notifications._is_home(hass, "dev-1"))
+        hass_away, entry_away, tracker_away = self._home_env(
+            notifications, [], tracker_home=False, user_id="u-no-person"
+        )
+        with mock.patch.object(notifications, "_mobile_app_devices", return_value={"dev-1": entry_away}), \
+                mock.patch.object(notifications.er, "async_get", return_value=object()), \
+                mock.patch.object(notifications.er, "async_entries_for_device", return_value=[tracker_away]):
+            self.assertFalse(notifications._is_home(hass_away, "dev-1"))
+
+    def test_home_only_also_filters_triggered_task_notifications(self) -> None:
+        notifications = self.load_notifications()
+        alice = types.SimpleNamespace(
+            entity_id="person.alice", state="not_home", attributes={"user_id": "u1"}
+        )
+        bob = types.SimpleNamespace(
+            entity_id="person.bob", state="home", attributes={"user_id": "u2"}
+        )
+        state = lambda entity_id, value, attrs=None: types.SimpleNamespace(
+            entity_id=entity_id, state=value, attributes=attrs or {}
+        )
+        hass = types.SimpleNamespace(
+            config=types.SimpleNamespace(language="fr"),
+            states=self._states(
+                [alice, bob, state("device_tracker.phone1", "home"), state("device_tracker.phone2", "not_home")]
+            ),
+        )
+        entries = {
+            "dev-1": types.SimpleNamespace(data={"user_id": "u1", "device_name": "Alice Phone"}),
+            "dev-2": types.SimpleNamespace(data={"user_id": "u2", "device_name": "Bob Phone"}),
+        }
+        tracker = lambda entity_id: types.SimpleNamespace(domain="device_tracker", entity_id=entity_id)
+        manager = self.manager(notifications, set())
+        manager._hass = hass
+        task = make(
+            recurrence={"type": "triggered"},
+            tags=[],
+            notify={"enabled": True, "devices": ["dev-1", "dev-2"], "home_only": True},
+        )
+        with mock.patch.object(notifications, "_mobile_app_devices", return_value=entries), \
+                mock.patch.object(notifications.er, "async_get", return_value=object()), \
+                mock.patch.object(
+                    notifications.er,
+                    "async_entries_for_device",
+                    side_effect=lambda registry, device_id: [tracker(f"device_tracker.phone{device_id[-1]}")],
+                ):
+            self.assertEqual(manager._recipients(task, NOW), ["dev-2"])
+
+    def _services(self, present: bool, exc: Exception | None = None):
+        calls = []
+
+        class Services:
+            def has_service(self, domain, service):
+                return present
+
+            async def async_call(self, domain, service, payload, blocking=False):
+                calls.append((domain, service, payload))
+                if exc is not None:
+                    raise exc
+
+        return Services(), calls
+
+    def test_missing_notify_service_log_has_no_device_or_service_name(self) -> None:
+        notifications = self.load_notifications()
+        manager = self.manager(notifications, set())
+        services, _ = self._services(present=False)
+        manager._hass = types.SimpleNamespace(config=types.SimpleNamespace(language="fr"), services=services)
+        with mock.patch.object(notifications, "_notify_service", return_value="mobile_app_secret_phone"):
+            with self.assertLogs(notifications._LOGGER, level="WARNING") as captured:
+                asyncio.run(
+                    manager._async_call([("task-secret-id", "device-secret-42", {"message": "test"})])
+                )
+        log = "\n".join(captured.output)
+        self.assertIn("task-secret-id", log)
+        self.assertNotIn("device-secret-42", log)
+        self.assertNotIn("mobile_app_secret_phone", log)
+
+    def test_failed_notify_call_log_has_no_device_or_service_name(self) -> None:
+        notifications = self.load_notifications()
+        manager = self.manager(notifications, set())
+        services, calls = self._services(present=True, exc=RuntimeError("boom device-secret-42"))
+        manager._hass = types.SimpleNamespace(config=types.SimpleNamespace(language="fr"), services=services)
+        with mock.patch.object(notifications, "_notify_service", return_value="mobile_app_secret_phone"):
+            with self.assertLogs(notifications._LOGGER, level="WARNING") as captured:
+                asyncio.run(
+                    manager._async_call([("task-secret-id", "device-secret-42", {"message": "test"})])
+                )
+        log = "\n".join(captured.output)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("task-secret-id", log)
+        self.assertIn("RuntimeError", log)
+        self.assertNotIn("device-secret-42", log)
+        self.assertNotIn("mobile_app_secret_phone", log)
+        self.assertNotIn("boom", log)
 
 
 if __name__ == "__main__":
