@@ -1,4 +1,4 @@
-"""Pure task model for Household Maintenance (store schema version 6).
+"""Pure task model for Household Maintenance (store schema version 8).
 
 This module deliberately imports nothing from Home Assistant so it can be
 unit-tested on its own. Every time-dependent function takes ``now`` (a
@@ -110,6 +110,16 @@ NOTIFY_DEFAULT_CHANNEL = "Maintenance"
 NOTIFY_DEFAULT_WINDOW = ("09:00", "23:00")
 NOTIFY_DEFAULT_MESSAGES = {"fr": "Tâche à faire.", "en": "Task due."}
 NOTIFY_TAG_PREFIX = "household_maintenance_"
+NOTIFY_REMINDER_TIME_KEY = "notify_reminder_time"
+NOTIFY_DEFAULT_REMINDER_TIME = "20:00"
+NOTIFY_DEFAULT_REMINDER_MESSAGES = {
+    "fr": "Scannez le tag pour la valider.",
+    "en": "Scan the tag to validate it.",
+}
+# NFC tags linked to tasks and tag-scan rules (B1-B13).
+TAG_ID_MAX_LENGTH = 128
+SCAN_DEDUP_SECONDS = 60
+SCAN_TIMEOUT_SECONDS = 60
 _ENTITY_ID_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 TRIGGER_PHASE_IDLE = "idle"
@@ -130,6 +140,7 @@ _FIELD_ORDER = (
     "assignees",
     "concrete_risk",
     "icon",
+    "tags",
     "notify",
 )
 EDITABLE_FIELDS = frozenset(_FIELD_ORDER)
@@ -195,6 +206,7 @@ _DEFAULTS: dict[str, Any] = {
     "assignees": [],
     "concrete_risk": False,
     "icon": None,
+    "tags": [],
     "notify": None,
 }
 
@@ -848,6 +860,32 @@ def _validate_assignees(value: Any, known: Collection[str] | None) -> list[str]:
     return result
 
 
+def _validate_tag_id(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError("tags must contain non-empty tag id strings")
+    if len(value) > TAG_ID_MAX_LENGTH:
+        raise ValueError(f"tag id must be at most {TAG_ID_MAX_LENGTH} characters")
+    if any(ord(char) < 32 for char in value):
+        raise ValueError("tag id contains control characters")
+    return value
+
+
+def validate_tags(value: Any, known: Collection[str] | None = None) -> list[str]:
+    """Validate and normalise the optional ``tags`` field of a task."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("tags must be a list of tag ids")
+    result: list[str] = []
+    for raw in value:
+        tag_id = _validate_tag_id(raw)
+        if known is not None and tag_id not in known:
+            raise ValueError(f"tag {tag_id} is not a known Home Assistant tag")
+        if tag_id not in result:
+            result.append(tag_id)
+    return result
+
+
 def _validate_concrete_risk(value: Any) -> bool:
     if not isinstance(value, bool):
         raise ValueError("concrete_risk must be a boolean")
@@ -921,6 +959,7 @@ def _normalise_fields(
     user_ids: Collection[str] | None,
     entity_ids: Collection[str] | None,
     device_ids: Collection[str] | None,
+    tag_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Validate a merged candidate.
 
@@ -953,15 +992,17 @@ def _normalise_fields(
     )
     result["concrete_risk"] = _validate_concrete_risk(candidate.get("concrete_risk"))
     result["icon"] = _validate_icon(candidate.get("icon"))
+    result["tags"] = validate_tags(candidate.get("tags"), tag_ids if "tags" in provided else None)
     result["notify"] = validate_notify(
         candidate.get("notify"), device_ids if "notify" in provided else None
     )
 
     kind = result["recurrence"]["type"]
-    if result["notify"] is not None and kind != RECURRENCE_TRIGGERED:
+    notify_allowed = kind == RECURRENCE_TRIGGERED or bool(result["tags"])
+    if result["notify"] is not None and not notify_allowed:
         if "notify" in provided:
-            raise ValueError("notify is allowed only on triggered tasks")
-        # A task leaving the triggered recurrence loses its notification.
+            raise ValueError("notify is allowed only on triggered tasks or tasks linked to tags")
+        # A task that is neither triggered nor tagged loses its notification.
         result["notify"] = None
     if result["trigger"] is not None and kind != RECURRENCE_TRIGGERED:
         raise ValueError("trigger is allowed only on triggered tasks")
@@ -997,6 +1038,7 @@ def build_task(
     user_ids: Collection[str] | None = None,
     entity_ids: Collection[str] | None = None,
     device_ids: Collection[str] | None = None,
+    tag_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Create a validated v2 task from a creation payload.
 
@@ -1015,6 +1057,7 @@ def build_task(
         user_ids=user_ids,
         entity_ids=entity_ids,
         device_ids=device_ids,
+        tag_ids=tag_ids,
     )
     anchor = None
     if task["recurrence"]["type"] == RECURRENCE_WEEKLY:
@@ -1046,6 +1089,7 @@ def apply_changes(
     user_ids: Collection[str] | None = None,
     entity_ids: Collection[str] | None = None,
     device_ids: Collection[str] | None = None,
+    tag_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Return a copy of ``task`` with validated administrator changes applied.
 
@@ -1074,6 +1118,10 @@ def apply_changes(
     if device_ids is not None:
         # A phone removed since it was chosen must not block an unrelated edit.
         device_ids = set(device_ids) | set((task.get("notify") or {}).get("devices") or [])
+    if tag_ids is not None:
+        # A tag deleted from Home Assistant since it was linked must not block
+        # an unrelated edit; it stays removable.
+        tag_ids = set(tag_ids) | set(task.get("tags") or [])
     updated = _normalise_fields(
         candidate,
         set(changes),
@@ -1081,6 +1129,7 @@ def apply_changes(
         user_ids=user_ids,
         entity_ids=entity_ids,
         device_ids=device_ids,
+        tag_ids=tag_ids,
     )
     if "trigger" in changes and updated["trigger"] != task.get("trigger"):
         updated["trigger_state"] = default_trigger_state()
@@ -1367,6 +1416,7 @@ def present(
     item.setdefault("trigger", None)
     item.setdefault("icon", None)
     item.setdefault("grace_days", 0)
+    item.setdefault("tags", [])
     item.setdefault("notify", None)
     item.pop("notify_state", None)
     if task.get("recurrence", {}).get("type") == RECURRENCE_TRIGGERED:
@@ -1457,6 +1507,7 @@ def activate_template(
     user_ids: Collection[str] | None = None,
     entity_ids: Collection[str] | None = None,
     device_ids: Collection[str] | None = None,
+    tag_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Create a task from a catalog template and one activation item.
 
@@ -1542,6 +1593,7 @@ def activate_template(
         user_ids=user_ids,
         entity_ids=entity_ids,
         device_ids=device_ids,
+        tag_ids=tag_ids,
     )
     task["template_id"] = template_id
     task["template_revision_seen"] = template["revision"]
@@ -1954,7 +2006,18 @@ def validate_notify_options(options: Mapping[str, Any]) -> dict[str, Any]:
     except ValueError:
         raise ValueError("notify_channel") from None
     result["notify_channel"] = channel or NOTIFY_DEFAULT_CHANNEL
+    reminder = options.get(NOTIFY_REMINDER_TIME_KEY, options.get("reminder_time", NOTIFY_DEFAULT_REMINDER_TIME))
+    if isinstance(reminder, str) and re.fullmatch(r"\d\d:\d\d:[0-5]\d", reminder):
+        reminder = reminder[:5]
+    if not isinstance(reminder, str) or not _TIME_PATTERN.fullmatch(reminder):
+        raise ValueError(NOTIFY_REMINDER_TIME_KEY)
+    result[NOTIFY_REMINDER_TIME_KEY] = reminder
     return result
+
+
+def reminder_clock(options: Mapping[str, Any]) -> tuple[int, int]:
+    """Hour and minute of the global daily tag reminder."""
+    return _parse_time(options[NOTIFY_REMINDER_TIME_KEY], NOTIFY_REMINDER_TIME_KEY)
 
 
 def in_notify_window(moment: datetime, options: Mapping[str, Any]) -> bool:
@@ -1980,11 +2043,20 @@ def default_notify_state() -> dict[str, Any]:
 
 
 def notify_enabled(task: Mapping[str, Any]) -> bool:
-    """Only triggered tasks notify."""
+    """Whether notifications are enabled on a task that may carry them.
+
+    A task may configure notifications when it is ``triggered`` or linked to
+    at least one NFC tag (B13).
+    """
     return (
-        task["recurrence"]["type"] == RECURRENCE_TRIGGERED
+        (task["recurrence"]["type"] == RECURRENCE_TRIGGERED or bool(task.get("tags")))
         and bool((task.get("notify") or {}).get("enabled"))
     )
+
+
+def tag_notifications_enabled(task: Mapping[str, Any]) -> bool:
+    """Whether a task linked to at least one tag has its reminder enabled."""
+    return bool(task.get("tags")) and bool((task.get("notify") or {}).get("enabled"))
 
 
 def due_reached(task: Mapping[str, Any], now: datetime) -> bool:
@@ -2026,6 +2098,7 @@ def plan_notifications(
             old is None
             or old.get("due_at") is not None
             or state["due_at"] == task["due_at"]
+            or task["recurrence"]["type"] != RECURRENCE_TRIGGERED
             or not notify_enabled(task)
         ):
             continue
@@ -2073,6 +2146,108 @@ def notification_payload(
 def clear_payload(task_id: str) -> dict[str, Any]:
     """Service data removing the notification of a task from a phone."""
     return {"message": "clear_notification", "data": {"tag": notification_tag(task_id)}}
+
+
+def _french(language: str) -> bool:
+    return str(language or "").lower().startswith("fr")
+
+
+def scan_is_duplicate(last_scan: Any, now: datetime) -> bool:
+    """Whether ``now`` is within 60 seconds of ``last_scan`` (B9)."""
+    _require_aware(now)
+    if last_scan is None:
+        return False
+    previous = parse_datetime(last_scan, "last_scan") if isinstance(last_scan, str) else last_scan
+    if not isinstance(previous, datetime):
+        return False
+    if previous.tzinfo is None:
+        return False
+    return (now - previous).total_seconds() < SCAN_DEDUP_SECONDS
+
+
+def select_tasks_for_tag_scan(tasks: Iterable[dict[str, Any]], tag_id: str, now: datetime) -> list[dict[str, Any]]:
+    """Tasks to validate when ``tag_id`` is scanned (B5, B6).
+
+    Every linked task that is due today, due or overdue is completed. When
+    none is due, the linked task with the nearest due date is completed early.
+    Dormant triggered tasks and completed ``once`` tasks are ignored.
+    """
+    _require_aware(now)
+    linked = []
+    for task in tasks:
+        if tag_id not in (task.get("tags") or []):
+            continue
+        if task["recurrence"]["type"] == RECURRENCE_ONCE and task.get("done_at"):
+            continue
+        if task.get("due_at") is None:
+            continue
+        linked.append(task)
+    due = [task for task in linked if task_status(task, now) in DUE_STATUSES]
+    if due:
+        return due
+    if not linked:
+        return []
+    return [min(linked, key=lambda task: parse_datetime(task["due_at"]).timestamp())]
+
+
+def reminder_due(task: Mapping[str, Any], now: datetime) -> bool:
+    """Whether ``task`` must trigger the daily NFC reminder at ``now`` (B10, B11)."""
+    _require_aware(now)
+    if not task.get("tags") or not tag_notifications_enabled(task):
+        return False
+    if task["recurrence"]["type"] == RECURRENCE_ONCE and task.get("done_at"):
+        return False
+    if task.get("due_at") is None:
+        return False
+    return task_status(task, now) in DUE_STATUSES
+
+
+def plan_tag_reminders(tasks: Iterable[Mapping[str, Any]], now: datetime) -> list[Mapping[str, Any]]:
+    """Tasks linked to NFC tags to remind at the daily reminder time (B10-B12)."""
+    _require_aware(now)
+    return [task for task in tasks if reminder_due(task, now)]
+
+
+def tag_reminder_payload(
+    task: Mapping[str, Any], options: Mapping[str, Any], *, language: str, icon: str
+) -> dict[str, Any]:
+    """Service data of the daily reminder of a tagged task (PO decision)."""
+    notify = task.get("notify") or {}
+    if _french(language):
+        title = f"{task['title']} n'est pas faite"
+        message = NOTIFY_DEFAULT_REMINDER_MESSAGES["fr"]
+    else:
+        title = f"{task['title']} is not done"
+        message = NOTIFY_DEFAULT_REMINDER_MESSAGES["en"]
+    return {
+        "title": plain_text(title),
+        "message": plain_text(message),
+        "data": {
+            "tag": notification_tag(task["id"]),
+            "channel": plain_text(notify.get("channel") or options["notify_channel"]),
+            "notification_icon": icon,
+            "sticky": "true",
+        },
+    }
+
+
+def scan_confirmation_payload(
+    task: Mapping[str, Any], options: Mapping[str, Any], *, language: str, icon: str
+) -> dict[str, Any]:
+    """Service data confirming a tag-scan completion to the scanning phone (B8)."""
+    notify = task.get("notify") or {}
+    title = task["title"]
+    message = f"✓ {title} validée" if _french(language) else f"✓ {title} validated"
+    return {
+        "title": plain_text(title),
+        "message": plain_text(message),
+        "data": {
+            "tag": notification_tag(task["id"]),
+            "channel": plain_text(notify.get("channel") or options["notify_channel"]),
+            "notification_icon": icon,
+            "sticky": "true",
+        },
+    }
 
 
 # --------------------------------------------------------------------------
@@ -2276,6 +2451,30 @@ def migrate_v6_to_v7(data: Any) -> dict[str, Any]:
     }
 
 
+def migrate_v7_to_v8(data: Any) -> dict[str, Any]:
+    """Convert the whole v7 store payload to v8 (A12).
+
+    Version 8 adds the optional ``tags`` list (empty by default) to every task.
+    Existing tasks are otherwise left untouched.
+    """
+    if data is None:
+        return {"tasks": [], "members": [], "last_member_id": None}
+    if not isinstance(data, dict) or not isinstance(data.get("tasks", []), list):
+        raise ValueError("Stored v7 maintenance data is invalid")
+    tasks: list[dict[str, Any]] = []
+    for task in data.get("tasks", []):
+        if not isinstance(task, dict):
+            raise ValueError("Stored v7 task is invalid")
+        migrated = deepcopy(task)
+        migrated.setdefault("tags", [])
+        tasks.append(migrated)
+    return {
+        "tasks": tasks,
+        "members": data.get("members", []),
+        "last_member_id": data.get("last_member_id"),
+    }
+
+
 def validate_stored_task(task: Any) -> None:
     """Validate one task read from ``.storage``; raise ``ValueError`` on corruption.
 
@@ -2310,7 +2509,12 @@ def validate_stored_task(task: Any) -> None:
             count = last_cycle["end_passes"]
             if not _is_int(count) or not 0 <= count <= TRIGGER_END_COUNT_RANGE[1]:
                 raise ValueError("Stored task last cycle passes are invalid")
+    validate_tags(task.get("tags", []))
     validate_notify(task.get("notify"))
+    if task.get("notify") is not None:
+        kind = recurrence.get("type")
+        if kind != RECURRENCE_TRIGGERED and not task.get("tags"):
+            raise ValueError("Stored task has notify but is neither triggered nor tagged")
     notify_state = task.get("notify_state")
     if notify_state is not None:
         if not isinstance(notify_state, dict) or set(notify_state) != {"due_at", "sent_to"}:

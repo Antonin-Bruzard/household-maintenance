@@ -43,6 +43,8 @@ class _MaintenanceStorage(Store[dict[str, Any]]):
             data = model.migrate_v5_to_v6(data, self._catalog.index())
         if old_major_version < 7:
             data = model.migrate_v6_to_v7(data)
+        if old_major_version < 8:
+            data = model.migrate_v7_to_v8(data)
         return data
 
 
@@ -154,6 +156,7 @@ class MaintenanceStore:
         user_ids: Collection[str] | None = None,
         entity_ids: Collection[str] | None = None,
         device_ids: Collection[str] | None = None,
+        tag_ids: Collection[str] | None = None,
     ) -> dict:
         now = dt_util.now()
         task = model.build_task(
@@ -164,6 +167,7 @@ class MaintenanceStore:
             user_ids=user_ids,
             entity_ids=entity_ids,
             device_ids=device_ids,
+            tag_ids=tag_ids,
         )
         async with self._lock:
             self._data["tasks"].append(task)
@@ -179,6 +183,7 @@ class MaintenanceStore:
         user_ids: Collection[str] | None = None,
         entity_ids: Collection[str] | None = None,
         device_ids: Collection[str] | None = None,
+        tag_ids: Collection[str] | None = None,
     ) -> list[dict]:
         """Create one task per activation item, all or nothing.
 
@@ -203,6 +208,7 @@ class MaintenanceStore:
                         user_ids=user_ids,
                         entity_ids=entity_ids,
                         device_ids=device_ids,
+                        tag_ids=tag_ids,
                     )
                 )
             except ValueError as exc:
@@ -221,6 +227,7 @@ class MaintenanceStore:
         user_ids: Collection[str] | None = None,
         entity_ids: Collection[str] | None = None,
         device_ids: Collection[str] | None = None,
+        tag_ids: Collection[str] | None = None,
     ) -> dict:
         return await self._async_replace(
             task_id,
@@ -232,6 +239,7 @@ class MaintenanceStore:
                 user_ids=user_ids,
                 entity_ids=entity_ids,
                 device_ids=device_ids,
+                tag_ids=tag_ids,
             ),
         )
 
@@ -362,6 +370,62 @@ class MaintenanceStore:
             self._data["members"][index] = updated
             await self._async_save()
             return deepcopy(updated)
+
+    async def async_tag_scan(
+        self, tag_id: str, user_id: str | None, member_id: str | None
+    ) -> list[dict]:
+        """Complete the tasks selected by an NFC tag scan (B5-B7).
+
+        No member is required: a scan from an unknown phone or a reader without
+        a device records ``member_id: null`` even when the household has
+        members. Returns the presented completed tasks (possibly empty).
+        """
+        async with self._lock:
+            now = dt_util.now()
+            selected = model.select_tasks_for_tag_scan(self._data["tasks"], tag_id, now)
+            if not selected:
+                return []
+            selected_ids = {task["id"] for task in selected}
+            completed: list[dict[str, Any]] = []
+            for index, task in enumerate(self._data["tasks"]):
+                if task["id"] not in selected_ids:
+                    continue
+                updated = model.apply_completion(
+                    task,
+                    now=now,
+                    user_id=user_id,
+                    actual_minutes=None,
+                    member_id=member_id,
+                )
+                self._data["tasks"][index] = updated
+                completed.append(updated)
+            if member_id is not None:
+                self._data["last_member_id"] = member_id
+            await self._async_save()
+            return [self._present(task, now) for task in completed]
+
+    async def async_apply_reminders(self, now, recipients) -> list[tuple[dict[str, Any], list[str]]]:
+        """Select the daily tag reminders and persist the phones they reached.
+
+        ``recipients(task, now)`` returns the device ids to notify (at home
+        only). Returns the presented tasks with the devices to notify now.
+        """
+        async with self._lock:
+            tasks = model.plan_tag_reminders(self._data["tasks"], now)
+            sends: list[tuple[dict[str, Any], list[str]]] = []
+            changed = False
+            for task in tasks:
+                devices = recipients(task, now)
+                if not devices:
+                    continue
+                state = task.get("notify_state") or model.default_notify_state()
+                sent_to = list(dict.fromkeys([*state.get("sent_to", []), *devices]))
+                task["notify_state"] = {**state, "due_at": state.get("due_at"), "sent_to": sent_to}
+                sends.append((self._present(task, now), devices))
+                changed = True
+            if changed:
+                await self._async_save()
+            return sends
 
     def get_task(self, task_id: str) -> dict | None:
         """Return a copy of one stored task, or ``None`` when it is unknown."""

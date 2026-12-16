@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from . import model
@@ -51,6 +52,15 @@ def _notify_service(hass: HomeAssistant, device_id: str) -> str | None:
     if entry is None or not entry.data.get("device_name"):
         return None
     return f"{_MOBILE_APP}_{slugify(entry.data['device_name'])}"
+
+
+def mobile_app_user_id(hass: HomeAssistant, device_id: str) -> str | None:
+    """Home Assistant user id of a companion app device, from its config entry."""
+    entry = _mobile_app_devices(hass).get(device_id)
+    if entry is None:
+        return None
+    user_id = entry.data.get("user_id")
+    return user_id if isinstance(user_id, str) and user_id else None
 
 
 def _is_home(hass: HomeAssistant, device_id: str) -> bool:
@@ -93,10 +103,44 @@ class NotificationManager:
             home_only = options["notify_home_only"]
         return [device for device in devices if not home_only or _is_home(self._hass, device)]
 
-    async def async_sync(self, before: dict[str, dict[str, Any]]) -> None:
+    def _reminder_recipients(self, task: dict[str, Any], now) -> list[str]:
+        """Phones to notify at the daily reminder: task/global devices, at home only."""
+        options = self._options()
+        notify = task.get("notify") or {}
+        devices = notify.get("devices") or options["notify_devices"]
+        return [device for device in devices if _is_home(self._hass, device)]
+
+    async def async_run_reminders(self, now=None) -> None:
+        """Send the daily reminders of tagged tasks due today or late (B10-B12)."""
+        if self._stopped:
+            return
+        moment = now or dt_util.now()
+        async with self._store.operation_lock:
+            sends = await self._store.async_apply_reminders(moment, self._reminder_recipients)
+        if not sends:
+            return
+        options = self._options()
+        calls: list[tuple[str, str, dict[str, Any]]] = []
+        for task, devices in sends:
+            payload = model.tag_reminder_payload(
+                task, options, language=self._hass.config.language, icon=task["display_icon"]
+            )
+            calls.extend((task["id"], device_id, payload) for device_id in devices)
+        if calls:
+            self._entry.async_create_background_task(
+                self._hass, self._async_call(calls), "household_maintenance_reminder"
+            )
+
+    async def async_sync(
+        self,
+        before: dict[str, dict[str, Any]],
+        confirmations: list[tuple[dict[str, Any], str]] | None = None,
+    ) -> None:
         """Notify what was just triggered and clear what is no longer due.
 
         ``before`` is ``store.notification_snapshot()`` taken before the change.
+        ``confirmations`` carries ``(task, device_id)`` pairs for tag-scan
+        confirmations, queued after the clears so they replace any reminder.
         """
         if self._stopped:
             return
@@ -113,6 +157,15 @@ class NotificationManager:
                     task, options, language=self._hass.config.language, icon=task["display_icon"]
                 )
                 calls.extend((task["id"], device_id, payload) for device_id in devices)
+        if confirmations:
+            options = self._options()
+            for task, device_id in confirmations:
+                if not device_id:
+                    continue
+                payload = model.scan_confirmation_payload(
+                    task, options, language=self._hass.config.language, icon=task["display_icon"]
+                )
+                calls.append((task["id"], device_id, payload))
         if calls:
             # In the background: a slow push service must not delay the change.
             self._entry.async_create_background_task(

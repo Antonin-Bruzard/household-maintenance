@@ -97,6 +97,9 @@ class HouseholdMaintenanceOptionsFlow(config_entries.OptionsFlow):
                         "notify_channel",
                         description={"suggested_value": notify["notify_channel"]},
                     ): str,
+                    vol.Optional(
+                        "notify_reminder_time", default=notify["notify_reminder_time"]
+                    ): selector.TimeSelector(),
                 }
             ),
             errors=errors,

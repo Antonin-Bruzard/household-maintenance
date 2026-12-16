@@ -1,6 +1,7 @@
 """Home Assistant entry point for the local Household Maintenance integration."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -14,7 +15,11 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_point_in_time,
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
@@ -29,7 +34,9 @@ from .const import (
     CONF_SIDEBAR_ICON,
     CONF_SIDEBAR_TITLE,
     DATA_STORE,
+    DEFAULT_REMINDER_TIME,
     DOMAIN,
+    EVENT_TAG_SCANNED,
     EVENT_UPDATED,
     PANEL_COMPONENT,
     PANEL_ICON,
@@ -39,8 +46,9 @@ from .const import (
     SERVICE_COMPLETE,
     SERVICE_TRIGGER,
 )
-from .notifications import NotificationManager, mobile_app_device_ids
+from .notifications import NotificationManager, mobile_app_device_ids, mobile_app_user_id
 from .store import MaintenanceStore
+from .tags import known_tag_ids, tag_items
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,6 +113,9 @@ _POSTPONE_SCHEMA = {
     vol.Optional(ATTR_MEMBER_ID): object,
 }
 _UNDO_SCHEMA = {vol.Required("type"): f"{DOMAIN}/undo", vol.Required("undo_token"): str}
+_TAGS_SCHEMA = {vol.Required("type"): f"{DOMAIN}/tags"}
+_SCAN_TAG_SCHEMA = {vol.Required("type"): f"{DOMAIN}/scan_tag"}
+_SCAN_TAG_CANCEL_SCHEMA = {vol.Required("type"): f"{DOMAIN}/scan_tag_cancel"}
 
 # Home Assistant actions (services) for automations, scripts, NFC tags and buttons.
 _TRIGGER_SERVICE_SCHEMA = vol.Schema({vol.Required(ATTR_TASK_ID): cv.string})
@@ -158,6 +169,7 @@ async def _known_references(hass: HomeAssistant) -> dict[str, set[str]]:
         "user_ids": users,
         "entity_ids": set(hass.states.async_entity_ids()),
         "device_ids": mobile_app_device_ids(hass),
+        "tag_ids": known_tag_ids(hass),
     }
 
 
@@ -371,6 +383,101 @@ def _async_remove_trigger_listeners(hass: HomeAssistant) -> None:
     data["trigger_timers"] = {}
 
 
+def _resolve_scan_waiter(data: dict[str, Any], tag_id: str | None) -> bool:
+    """Resolve the pending "scan to link" WebSocket command, if any."""
+    waiter = data.pop("scan_waiter", None)
+    if waiter is None:
+        return False
+    future, timer = waiter
+    timer.cancel()
+    if not future.done():
+        future.set_result(tag_id)
+    return True
+
+
+def _member_for_user(hass: HomeAssistant, store: MaintenanceStore, user_id: str | None) -> str | None:
+    """Household member whose person entity belongs to the HA user, if any."""
+    if not user_id:
+        return None
+    person_ids = {
+        state.entity_id
+        for state in hass.states.async_all("person")
+        if (state.attributes or {}).get("user_id") == user_id
+    }
+    if not person_ids:
+        return None
+    for member in store.list_members():
+        if not member.get("archived") and member.get("person_entity_id") in person_ids:
+            return member["id"]
+    return None
+
+
+async def _async_handle_tag_scanned(hass: HomeAssistant, event: Event) -> None:
+    """React to a Home Assistant ``tag_scanned`` event (B2, B5-B9).
+
+    A pending "scan to link" command consumes the event first. Otherwise the
+    tag scan completes the linked due tasks (or the nearest one early), after
+    the 60-second double-scan guard. The scanning phone is resolved through its
+    ``mobile_app`` config entry to a Home Assistant user, then to a household
+    member through the person entity linked to that user.
+    """
+    data = hass.data.get(DOMAIN)
+    if data is None:
+        return
+    tag_id = event.data.get("tag_id")
+    if not isinstance(tag_id, str) or not tag_id or len(tag_id) > model.TAG_ID_MAX_LENGTH:
+        return
+    if _resolve_scan_waiter(data, tag_id):
+        return
+    device_id = event.data.get("device_id")
+    if not isinstance(device_id, str) or len(device_id) > 64:
+        device_id = None
+    now = dt_util.now()
+    last_scans: dict[str, Any] = data.setdefault("tag_last_scan", {})
+    if model.scan_is_duplicate(last_scans.get(tag_id), now):
+        return
+    last_scans[tag_id] = now
+    user_id = mobile_app_user_id(hass, device_id) if device_id else None
+    store = _store(hass)
+    member_id = _member_for_user(hass, store, user_id)
+    try:
+        await _async_apply(
+            hass,
+            "tag_scan",
+            {"tag_id": tag_id, "device_id": device_id, "member_id": member_id},
+            user_id,
+        )
+    except (KeyError, ValueError):
+        pass
+
+
+@callback
+def _async_schedule_reminders(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """(Re)schedule the daily tag reminder at the configured HA local time."""
+    data = hass.data.get(DOMAIN)
+    if data is None:
+        return
+    previous = data.pop("reminder_unsub", None)
+    if previous is not None:
+        previous()
+    try:
+        options = model.validate_notify_options(entry.options)
+        hour, minute = model.reminder_clock(options)
+    except ValueError:
+        hour, minute = (int(part) for part in DEFAULT_REMINDER_TIME.split(":"))
+
+    @callback
+    def _run(_now: Any) -> None:
+        notifications = hass.data.get(DOMAIN, {}).get("notifications")
+        if notifications is None:
+            return
+        hass.async_create_task(notifications.async_run_reminders())
+
+    data["reminder_unsub"] = async_track_time_change(
+        hass, _run, hour=hour, minute=minute, second=0
+    )
+
+
 async def _async_apply(
     hass: HomeAssistant,
     operation: str,
@@ -438,6 +545,20 @@ async def _async_apply_locked(
         )
     elif operation == "undo":
         result = await store.async_undo(data["undo_token"])
+    elif operation == "tag_scan":
+        tasks = await store.async_tag_scan(data["tag_id"], user_id, data.get("member_id"))
+        if not tasks:
+            return {"tasks": []}
+        await _async_sync_trigger_listeners(hass)
+        if notifications is not None:
+            device_id = data.get("device_id")
+            is_phone = bool(device_id) and device_id in mobile_app_device_ids(hass)
+            confirmations = [(task, device_id) for task in tasks] if is_phone else []
+            await notifications.async_sync(before, confirmations=confirmations)
+        hass.bus.async_fire(
+            EVENT_UPDATED, {"action": operation, "task_ids": [task["id"] for task in tasks]}
+        )
+        return {"tasks": tasks}
     elif operation == "member_create":
         payload = {key: value for key, value in data.items() if key not in ("id", "type")}
         result = await store.async_create_member(payload, person_entity_ids=_person_entity_ids(hass))
@@ -587,6 +708,62 @@ async def websocket_delete(hass: HomeAssistant, connection: websocket_api.Active
     await _mutate(hass, connection, msg, "delete")
 
 
+@websocket_api.websocket_command(_TAGS_SCHEMA)
+@callback
+def websocket_tags(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Return known Home Assistant NFC tags (id and name) to any authenticated user."""
+    if not _runtime_is_available(hass, connection, msg):
+        return
+    connection.send_result(msg["id"], {"tags": tag_items(hass)})
+
+
+@websocket_api.websocket_command(_SCAN_TAG_SCHEMA)
+@websocket_api.async_response
+async def websocket_scan_tag(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Wait up to 60 s for the next tag scan and return its tag id (B2)."""
+    if not _runtime_is_available(hass, connection, msg):
+        return
+    if not _require_admin(connection, msg):
+        return
+    data = hass.data[DOMAIN]
+    _resolve_scan_waiter(data, None)
+    future = hass.loop.create_future()
+
+    def _timeout() -> None:
+        if not future.done():
+            future.set_result(None)
+        waiter = data.get("scan_waiter")
+        if waiter and waiter[0] is future:
+            data.pop("scan_waiter", None)
+
+    timer = hass.loop.call_later(model.SCAN_TIMEOUT_SECONDS, _timeout)
+    data["scan_waiter"] = (future, timer)
+    try:
+        tag_id = await future
+    finally:
+        timer.cancel()
+        waiter = data.get("scan_waiter")
+        if waiter and waiter[0] is future:
+            data.pop("scan_waiter", None)
+    connection.send_result(msg["id"], {"tag_id": tag_id})
+
+
+@websocket_api.websocket_command(_SCAN_TAG_CANCEL_SCHEMA)
+@callback
+def websocket_scan_tag_cancel(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Cancel a pending "scan to link" command."""
+    if not _runtime_is_available(hass, connection, msg):
+        return
+    if not _require_admin(connection, msg):
+        return
+    _resolve_scan_waiter(hass.data[DOMAIN], None)
+    connection.send_result(msg["id"], {"cancelled": True})
+
+
 async def _async_frontend_version(hass: HomeAssistant) -> str:
     """Return the integration version, read through the async loader (A11)."""
     integration = await async_get_integration(hass, DOMAIN)
@@ -633,6 +810,9 @@ async def _async_setup_runtime(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_member_archive)
     websocket_api.async_register_command(hass, websocket_trigger)
     websocket_api.async_register_command(hass, websocket_delete)
+    websocket_api.async_register_command(hass, websocket_tags)
+    websocket_api.async_register_command(hass, websocket_scan_tag)
+    websocket_api.async_register_command(hass, websocket_scan_tag_cancel)
 
 
 async def _async_register_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -659,8 +839,9 @@ async def _async_register_panel(hass: HomeAssistant, entry: ConfigEntry) -> None
 
 
 async def _async_options_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Re-register the panel when the sidebar title or icon change."""
+    """Re-register the panel and the reminder schedule when options change."""
     await _async_register_panel(hass, entry)
+    _async_schedule_reminders(hass, entry)
 
 
 async def _async_require_admin_or_automation(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -729,6 +910,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     notifications = NotificationManager(hass, entry, _store(hass))
     hass.data[DOMAIN]["notifications"] = notifications
+    entry.async_on_unload(hass.bus.async_listen(EVENT_TAG_SCANNED, _async_handle_tag_scanned))
+    _async_schedule_reminders(hass, entry)
     await _async_sync_trigger_listeners(hass)
     return True
 
@@ -738,7 +921,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     _async_remove_trigger_listeners(hass)
-    if notifications := hass.data.get(DOMAIN, {}).get("notifications"):
+    data = hass.data.get(DOMAIN, {})
+    if reminder_unsub := data.pop("reminder_unsub", None):
+        reminder_unsub()
+    _resolve_scan_waiter(data, None)
+    if notifications := data.get("notifications"):
         notifications.async_shutdown()
     for service in (SERVICE_TRIGGER, SERVICE_COMPLETE):
         hass.services.async_remove(DOMAIN, service)

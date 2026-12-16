@@ -13,8 +13,8 @@
   "options": {
     "step": {
       "init": {
-        "title": "Sidebar entry and notifications",
-        "description": "Name and icon of the Maintenance sidebar entry, and the defaults of task notifications. Changes apply immediately. Notifications are enabled task by task in the panel.",
+        "title": "Sidebar entry, notifications and NFC reminders",
+        "description": "Name and icon of the Maintenance sidebar entry, notification defaults and the daily NFC reminder time. Changes apply immediately. Notifications are enabled task by task in the panel.",
         "data": {
           "sidebar_title": "Name",
           "sidebar_icon": "Icon",
@@ -23,11 +23,13 @@
           "notify_window_start": "Window start",
           "notify_window_end": "Window end",
           "notify_home_only": "Only phones that are at home",
-          "notify_channel": "Android notification channel"
+          "notify_channel": "Android notification channel",
+          "notify_reminder_time": "Reminder time"
         },
         "data_description": {
           "notify_window_enabled": "A notification due outside the window is dropped, not sent later.",
-          "notify_window_end": "An end before the start spans midnight."
+          "notify_window_end": "An end before the start spans midnight.",
+          "notify_reminder_time": "Daily time for the reminder of tasks linked to an NFC tag (Home Assistant time zone)."
         }
       }
     },

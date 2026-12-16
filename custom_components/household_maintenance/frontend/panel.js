@@ -206,6 +206,21 @@ const I18N = {
     "notify.inherit": "Comme dans les réglages",
     "notify.yes": "Oui",
     "notify.no": "Non",
+    "notify.reminder": "Rappeler si la tâche n'est pas faite",
+    "form.tags": "Tags NFC",
+    "tags.add": "Ajouter un tag…",
+    "tags.help": "Choisissez un tag connu de Home Assistant ou scannez-en un : le prochain tag scanné dans les 60 s est ajouté à la tâche. Rien n'est enregistré avant Enregistrer.",
+    "tags.scan": "Scanner pour lier",
+    "tags.scanning": "Scan en cours… {s} s",
+    "tags.cancel": "Annuler",
+    "tags.added": "Tag « {name} » ajouté à la tâche.",
+    "tags.none": "Aucun tag scanné.",
+    "tags.retry": "Réessayer",
+    "tags.unknown": "Tag inconnu",
+    "tags.removeAria": "Retirer le tag {name}",
+    "tags.badge": "NFC",
+    "tags.badgeCount": "NFC ×{n}",
+    "detail.tags": "Tags NFC",
     "trigger.hint": "Facultatif : la tâche se réveille toute seule quand l'entité reliée change.",
     "trigger.waiting": "En attente",
     "trigger.unavailable": "Entité indisponible",
@@ -553,6 +568,21 @@ const I18N = {
     "notify.inherit": "As set in the options",
     "notify.yes": "Yes",
     "notify.no": "No",
+    "notify.reminder": "Remind me if the task is not done",
+    "form.tags": "NFC tags",
+    "tags.add": "Add a tag…",
+    "tags.help": "Pick a tag known to Home Assistant or scan one: the next tag scanned within 60 s is added to the task. Nothing is saved before Save.",
+    "tags.scan": "Scan to link",
+    "tags.scanning": "Scanning… {s} s",
+    "tags.cancel": "Cancel",
+    "tags.added": "Tag “{name}” added to the task.",
+    "tags.none": "No tag scanned.",
+    "tags.retry": "Retry",
+    "tags.unknown": "Unknown tag",
+    "tags.removeAria": "Remove tag {name}",
+    "tags.badge": "NFC",
+    "tags.badgeCount": "NFC ×{n}",
+    "detail.tags": "NFC tags",
     "trigger.hint": "Optional: the task wakes up on its own when the linked entity changes.",
     "trigger.waiting": "Waiting",
     "trigger.unavailable": "Entity unavailable",
@@ -1216,6 +1246,31 @@ const STYLE = `
   .member-tile-initial { font-size: 20px; font-weight: 600; }
   .member-tile-name { max-width: 72px; font-size: 13px; line-height: 1.2; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  .badge.nfc { border-color: var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .badge.nfc::before { display: none; }
+  .badge.nfc ha-icon { --mdc-icon-size: 14px; color: var(--secondary-text-color, #616161); }
+  .tags-fields { display: grid; gap: 8px; }
+  .tag-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 9px;
+    border-radius: 999px; border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+    background: var(--card-background-color, #fff); font-size: 13px;
+  }
+  .tag-chip.highlight {
+    border-color: var(--success-color, #43a047);
+    background: rgba(67, 160, 71, 0.14);
+  }
+  .tag-chip ha-icon { --mdc-icon-size: 16px; color: var(--secondary-text-color, #616161); }
+  .tag-chip .tag-remove {
+    min-height: 24px; padding: 0 7px; border-radius: 999px; border: none;
+    font-size: 16px; line-height: 1; color: var(--secondary-text-color, #616161);
+  }
+  .tag-add-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tag-add-row select { flex: 1 1 200px; width: auto; }
+  .tag-scan-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; font-size: 13px; }
+  .tag-scan-status:empty { display: none; }
+  .tag-scan-status.success { color: var(--success-color, #43a047); }
+  .tag-scan-status.error { color: var(--error-color, #db4437); }
   @media (max-width: 720px) {
     main { padding: 12px; }
     .filters, .catalog-filters { grid-template-columns: 1fr 1fr; }
@@ -1259,6 +1314,9 @@ class HouseholdMaintenancePanel extends HTMLElement {
     this._catalogSelected = new Set();
     this._members = [];
     this._lastMemberId = null;
+    this._tags = [];
+    this._tagsLoaded = false;
+    this._scanCleanup = null;
     this._undoTokens = new Map();
     this._undoTicker = null;
     this._t = (key, params) => tr(this._hass, key, params);
@@ -1319,6 +1377,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     this._refresh();
     this._loadCatalog();
     this._loadMembers();
+    this._loadTags();
     this._timer = setInterval(() => this._refresh(), REFRESH_INTERVAL_MS);
   }
 
@@ -1415,6 +1474,19 @@ class HouseholdMaintenancePanel extends HTMLElement {
       this._lastMemberId = null;
     }
     this._renderMembers();
+    this._renderList();
+  }
+
+  async _loadTags() {
+    if (!this._hass) return;
+    try {
+      const result = await this._hass.callWS({ type: "household_maintenance/tags" });
+      this._tags = (result && result.tags) || [];
+    } catch (_) {
+      this._tags = [];
+    }
+    this._tagsLoaded = true;
+    if (this._tagRefresh) this._tagRefresh();
     this._renderList();
   }
 
@@ -1670,6 +1742,11 @@ class HouseholdMaintenancePanel extends HTMLElement {
     if (!areaId) return "";
     const area = this._hass && this._hass.areas && this._hass.areas[areaId];
     return area ? area.name || areaId : "";
+  }
+
+  _tagName(tagId) {
+    const tag = (this._tags || []).find((item) => item.id === tagId);
+    return tag ? tag.name : this._t("tags.unknown");
   }
 
   _areaIcon(areaId) {
@@ -1972,6 +2049,15 @@ class HouseholdMaintenancePanel extends HTMLElement {
       hasArea ? h("ha-icon", { icon: this._areaIcon(task.area_id) }) : null,
       h("span", { class: "area-name", text: areaLabel, title: areaLabel }),
     );
+    const taskTags = task.tags || [];
+    const nfcBadge = taskTags.length
+      ? h(
+          "span",
+          { class: "badge nfc", title: taskTags.map((id) => this._tagName(id)).join(", ") },
+          h("ha-icon", { icon: "mdi:nfc-variant" }),
+          h("span", { text: taskTags.length > 1 ? this._t("tags.badgeCount", { n: taskTags.length }) : this._t("tags.badge") }),
+        )
+      : null;
 
     const late = task.grace_days > 0 && task.status === "due" && task.late_at
       ? this._t("detail.lateFrom", { date: formatDate(this._hass, task.late_at) })
@@ -2018,6 +2104,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
         h("h2", { text: task.title }),
         h("span", { class: "badge", "data-status": task.status, text: this._t(`status.${task.status}`) || task.status }),
         areaBadge,
+        nfcBadge,
         task.concrete_risk ? h("span", { class: "badge risk", text: this._t("list.risk") }) : null,
       ),
       meta,
@@ -2350,6 +2437,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       [this._t("detail.estimated"), task.estimated_minutes ? `${task.estimated_minutes} min` : this._t("detail.dash")],
       [this._t("detail.effort"), this._t(`effort.${task.effort}`) || task.effort || this._t("detail.dash")],
       [this._t("detail.area"), this._areaName(task.area_id) || this._t("list.noArea")],
+      (task.tags || []).length ? [this._t("detail.tags"), task.tags.map((id) => this._tagName(id)).join(", ")] : null,
       (task.assignees || []).length === 0
         ? [this._t("detail.assignees"), this._t("detail.unassigned")]
         : assignees.length
@@ -2449,7 +2537,12 @@ class HouseholdMaintenancePanel extends HTMLElement {
 
   _openForm(task) {
     if (!this._isAdmin()) return;
+    if (this._scanCleanup) {
+      this._scanCleanup();
+      this._scanCleanup = null;
+    }
     this._loadUsers();
+    this._loadTags();
     this._dialog.replaceChildren(this._buildForm(task));
     if (typeof this._dialog.showModal === "function") this._dialog.showModal();
     else this._dialog.setAttribute("open", "");
@@ -2458,6 +2551,10 @@ class HouseholdMaintenancePanel extends HTMLElement {
   }
 
   _closeForm() {
+    if (this._scanCleanup) {
+      this._scanCleanup();
+      this._scanCleanup = null;
+    }
     if (typeof this._dialog.close === "function" && this._dialog.open) this._dialog.close();
     else {
       this._dialog.removeAttribute("open");
@@ -2615,6 +2712,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       if (!devices.some((device) => device.id === id)) devices.push({ id, name: this._t("notify.unknownDevice") });
     }
     const enabled = h("input", { type: "checkbox", name: "notify_enabled", checked: Boolean(saved.enabled) });
+    const enabledLabel = h("span", { text: this._t("notify.enabled") });
     const boxes = devices.map((device) => ({
       device,
       box: h("input", { type: "checkbox", name: "notify_devices", value: device.id, checked: chosen.has(device.id) }),
@@ -2652,7 +2750,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       "fieldset",
       { class: "notify-fields" },
       h("legend", { text: this._t("notify.title") }),
-      h("label", { class: "check" }, enabled, this._t("notify.enabled")),
+      h("label", { class: "check" }, enabled, enabledLabel),
       details,
     );
     const sync = () => {
@@ -2673,7 +2771,161 @@ class HouseholdMaintenancePanel extends HTMLElement {
       const empty = !value.enabled && Object.entries(value).every(([key, item]) => key === "enabled" || item === null);
       return empty ? null : value;
     };
-    return { section, getNotify };
+    const setTagMode = (recurrenceType, hasTags) => {
+      enabledLabel.textContent = this._t(recurrenceType !== "triggered" && hasTags ? "notify.reminder" : "notify.enabled");
+    };
+    return { section, getNotify, setTagMode };
+  }
+
+  _tagControls(existing, onChange) {
+    const selected = [...(existing || [])];
+    const knownName = (id) => {
+      const tag = (this._tags || []).find((item) => item.id === id);
+      return tag ? tag.name : null;
+    };
+    const chips = h("div", { class: "tag-chips" });
+    const status = h("p", { class: "tag-scan-status", role: "status", "aria-live": "polite" });
+    const select = h("select", { name: "tags_add", "aria-label": this._t("tags.add") });
+    const scanBtn = h("button", { type: "button", class: "primary", text: this._t("tags.scan") });
+    const cancelBtn = h("button", { type: "button", text: this._t("tags.cancel") });
+    let cancelHandler = null;
+    cancelBtn.addEventListener("click", () => {
+      if (cancelHandler) cancelHandler();
+    });
+    let scanState = null;
+    const tagName = (id) => knownName(id) || this._t("tags.unknown");
+    const redraw = (highlightId = null) => {
+      chips.replaceChildren(
+        ...selected.map((id) => {
+          const name = tagName(id);
+          const remove = h("button", {
+            type: "button",
+            class: "tag-remove",
+            text: "×",
+            "aria-label": this._t("tags.removeAria", { name }),
+            onclick: () => {
+              const index = selected.indexOf(id);
+              if (index >= 0) selected.splice(index, 1);
+              redraw();
+              onChange();
+            },
+          });
+          return h(
+            "span",
+            { class: id === highlightId ? "tag-chip highlight" : "tag-chip" },
+            h("ha-icon", { icon: "mdi:nfc-variant" }),
+            h("span", { text: name }),
+            remove,
+          );
+        }),
+      );
+      const options = (this._tags || []).filter((tag) => !selected.includes(tag.id));
+      select.replaceChildren(
+        h("option", { value: "", text: this._t("tags.add") }),
+        ...options.map((tag) => h("option", { value: tag.id, text: tag.name })),
+      );
+      select.value = "";
+    };
+    select.addEventListener("change", () => {
+      const id = select.value;
+      if (id && !selected.includes(id)) {
+        selected.push(id);
+        redraw(id);
+        onChange();
+      }
+    });
+    const stopScan = () => {
+      if (scanState && scanState.timer) clearInterval(scanState.timer);
+      scanState = null;
+      cancelBtn.hidden = true;
+      scanBtn.disabled = false;
+    };
+    const showFailure = () => {
+      stopScan();
+      status.className = "tag-scan-status error";
+      status.replaceChildren(
+        h("span", { text: this._t("tags.none") }),
+        h("button", { type: "button", text: this._t("tags.retry"), onclick: () => startScan(true) }),
+      );
+    };
+    const startScan = (retry = false) => {
+      if (retry) {
+        status.className = "tag-scan-status";
+        status.replaceChildren();
+      }
+      const deadline = Date.now() + 60000;
+      const state = { cancelled: false, timer: null };
+      scanState = state;
+      scanBtn.disabled = true;
+      cancelBtn.hidden = false;
+      const paint = () => {
+        if (state.cancelled) return;
+        const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+        status.className = "tag-scan-status";
+        status.replaceChildren(h("span", { text: this._t("tags.scanning", { s: left }) }));
+      };
+      paint();
+      state.timer = setInterval(paint, 1000);
+      const cancel = () => {
+        if (state.cancelled) return;
+        state.cancelled = true;
+        stopScan();
+        status.className = "tag-scan-status";
+        status.replaceChildren();
+        this._hass.callWS({ type: "household_maintenance/scan_tag_cancel" }).catch(() => {});
+      };
+      cancelHandler = cancel;
+      this._hass
+        .callWS({ type: "household_maintenance/scan_tag" })
+        .then((result) => {
+          if (state.cancelled) return;
+          stopScan();
+          const tagId = result && result.tag_id;
+          if (typeof tagId === "string" && tagId) {
+            if (!selected.includes(tagId)) selected.push(tagId);
+            const name = knownName(tagId) || tagId;
+            redraw(tagId);
+            onChange();
+            status.className = "tag-scan-status success";
+            status.replaceChildren(h("span", { text: this._t("tags.added", { name }) }));
+          } else {
+            showFailure();
+          }
+        })
+        .catch((err) => {
+          if (state.cancelled) return;
+          stopScan();
+          status.className = "tag-scan-status error";
+          status.replaceChildren(h("span", { text: errorText(err, this._t) }));
+        });
+    };
+    scanBtn.addEventListener("click", () => startScan(false));
+    redraw();
+    this._tagRefresh = () => redraw();
+    if (!this._tagsLoaded) this._loadTags();
+    this._scanCleanup = () => {
+      this._tagRefresh = null;
+      if (scanState) {
+        const state = scanState;
+        if (state.timer) clearInterval(state.timer);
+        if (!state.cancelled) {
+          state.cancelled = true;
+          this._hass.callWS({ type: "household_maintenance/scan_tag_cancel" }).catch(() => {});
+        }
+        scanState = null;
+      }
+    };
+    const section = h(
+      "fieldset",
+      { class: "tags-fields" },
+      h("legend", { text: this._t("form.tags") }),
+      chips,
+      h("div", { class: "tag-add-row" }, select, scanBtn, cancelBtn),
+      status,
+      h("p", { class: "hint", text: this._t("tags.help") }),
+    );
+    cancelBtn.hidden = true;
+    return { section, getTags: () => [...selected] };
   }
 
   _buildForm(task) {
@@ -2729,6 +2981,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
     const trigger = this._triggerControls(t.trigger, null, "hm-f-trigger");
     const icon = this._iconPicker(t.icon || "");
     const notify = this._notifyControls(t.notify);
+    const tags = this._tagControls(t.tags || [], () => sync());
     const grace = h("input", {
       name: "grace_days",
       type: "number",
@@ -2769,7 +3022,9 @@ class HouseholdMaintenancePanel extends HTMLElement {
       dueField.hidden = type === "triggered" || isWeekly;
       triggeredHint.hidden = type !== "triggered";
       trigger.section.hidden = type !== "triggered";
-      notify.section.hidden = type !== "triggered";
+      const hasTags = tags.getTags().length > 0;
+      notify.section.hidden = type !== "triggered" && !hasTags;
+      if (notify.setTagMode) notify.setTagMode(type, hasTags);
       due.required = type === "interval";
       dueHint.textContent = type === "interval" ? this._t("form.dueRequired") : this._t("form.dueOptional");
     };
@@ -2784,7 +3039,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
         onsubmit: async (ev) => {
           ev.preventDefault();
           error.textContent = "";
-          const built = this._formValues({ title, description, area, kind, days, weekdays: weekdays.boxes, everyWeeks, weekTime, due, notice, estimated, effort, risk, userBoxes, users, trigger, icon, grace, notify });
+          const built = this._formValues({ title, description, area, kind, days, weekdays: weekdays.boxes, everyWeeks, weekTime, due, notice, estimated, effort, risk, userBoxes, users, trigger, icon, grace, notify, tags });
           if (built.error) {
             error.textContent = built.error;
             return;
@@ -2819,6 +3074,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       h("div", { class: "row" }, weeksField, timeField),
       triggeredHint,
       trigger.section,
+      tags.section,
       editing ? field(this._t("form.lastDone"), lastDone, this._t("form.lastDoneHint")) : null,
       h("div", { class: "row" }, field(this._t("form.notice"), notice, this._t("form.noticeHint")), field(this._t("form.estimated"), estimated)),
       field(this._t("form.effort"), effort),
@@ -2888,6 +3144,7 @@ class HouseholdMaintenancePanel extends HTMLElement {
       trigger = builtTrigger.trigger;
     }
     const iconValue = f.icon.getValue();
+    const tagsValue = f.tags ? f.tags.getTags() : [];
     const values = {
       title,
       description: f.description.value.trim() || null,
@@ -2900,7 +3157,8 @@ class HouseholdMaintenancePanel extends HTMLElement {
       effort: f.effort.value,
       concrete_risk: f.risk.checked,
       icon: iconValue || null,
-      notify: type === "triggered" && f.notify ? f.notify.getNotify() : null,
+      tags: tagsValue,
+      notify: (type === "triggered" || tagsValue.length > 0) && f.notify ? f.notify.getNotify() : null,
     };
     if (f.users) values.assignees = f.userBoxes.filter(({ box }) => box.checked).map(({ user }) => user.id);
     return { values, dueAt, dueInput: f.due.value };
@@ -2927,6 +3185,9 @@ class HouseholdMaintenancePanel extends HTMLElement {
     if (JSON.stringify(beforeTrigger) !== JSON.stringify(afterTrigger)) changes.trigger = afterTrigger;
     const canonical = (notify) => JSON.stringify(notify ? { ...notify, devices: notify.devices ? [...notify.devices].sort() : null } : null);
     if (canonical(values.notify) !== canonical(task.notify)) changes.notify = values.notify;
+    const tagsBefore = [...(task.tags || [])].sort();
+    const tagsAfter = [...(values.tags || [])].sort();
+    if (JSON.stringify(tagsBefore) !== JSON.stringify(tagsAfter)) changes.tags = values.tags;
     if (values.assignees) {
       const known = new Set((this._users || []).map((u) => u.id));
       const before = (task.assignees || []).filter((id) => known.has(id)).sort();
